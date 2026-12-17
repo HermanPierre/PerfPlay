@@ -352,3 +352,8 @@ fakeplex: `/hubs/search` matching titles (case and accent insensitive) across mo
 ### Entry points
 - Blue key (`Key_Search`, keyboard `/`) on Home and in a Library opens SearchPage.
 - Home: a "Rechercher" tile first in the "Bibliothèques" row (OK → SearchPage).
+
+### Done by the lead (commit d211d9b): library sort/filter — library owner: keep it, do not rewrite
+- `Plex.sectionItems(key, start, size, cb, opts)` and `Plex.filterValues(sectionKey, field, type, cb)`
+  (note the extra `type` argument: "movie" | "show") are implemented; LibraryPage has the Trier / Filtrer bar.
+- Library owner in wave 2: only the item menu wiring (v1.3), the blue search key (v1.4) and the perf audit.
