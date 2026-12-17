@@ -49,6 +49,9 @@ QtObject {
                 c.add("fs");
                 c.fs.add("ls");
                 c.fs.add("mkdir", { suffix: "/" });
+                c.fs.add("rm", { suffix: "/" });
+                c.add("storage");
+                c.storage.add("disk", { suffix: "/" });
                 c.add("share_link", { suffix: "/" });
                 client = c;
                 return c.downloads.config.read();
@@ -97,6 +100,11 @@ QtObject {
         return t.replace(/[\/\\:*?"<>|]/g, " ").trim() || "Sans titre";
     }
     function pad(n) { n = parseInt(n, 10) || 0; return n < 10 ? "0" + n : "" + n; }
+    function bare(b64) { try { return Qt.atob(b64).replace(/\/+$/, ""); } catch (e) { return b64; } }
+    function sizeText(bytes) {
+        return bytes >= 1073741824 ? (bytes / 1073741824).toFixed(1).replace(".", ",") + " Go"
+             : bytes > 0 ? Math.max(1, Math.round(bytes / 1048576)) + " Mo" : "";
+    }
 
     // item: full Plex metadata (Media/Part). The Freebox Server fetches the original file from the Plex server.
     function download(item, cb) {
@@ -112,8 +120,8 @@ QtObject {
         });
     }
 
-    // cb(err, [{name, path, info}]): info "" = ready, else progress or error text. Deletes finished tasks
-    // (the files stay) so the Plex token does not linger in Freebox OS.
+    // cb(err, [{name, path, info, bytes, taskId}]): info "" = ready, else progress or error text; taskId -1 when
+    // no download runs. Deletes finished tasks (the files stay) so the Plex token does not linger in Freebox OS.
     function list(cb) {
         ensure(function (err) {
             if (err) return cb(err, []);
@@ -122,16 +130,52 @@ QtObject {
                 tasks = t || [];
                 return client.fs.ls(root).read();
             }).then(function (files) {
-                var bare = function (b64) { try { return Qt.atob(b64).replace(/\/+$/, ""); } catch (e) { return b64; } };
-                cb(null, (files || []).filter(function (f) { return f.type === "dir" && f.name.charAt(0) !== "."; }).map(function (f) {
+                var out = (files || []).filter(function (f) { return f.type === "dir" && f.name.charAt(0) !== "."; }).map(function (f) {
                     var t = tasks.filter(function (x) { return x.download_dir && bare(x.download_dir) === bare(f.path); })[0];
                     if (t && t.status === "done") client.downloads(t.id).destroy();
-                    var state = !t || t.status === "done" ? ""
-                        : t.status === "error" ? "Erreur (" + (t.error || "?") + ")"
-                        : Math.floor((t.rx_pct || 0) / 100) + " %";
-                    return { name: f.name, path: f.path, info: state };
-                }));
+                    var busy = !!t && t.status !== "done";
+                    return { name: f.name, path: f.path, taskId: busy ? t.id : -1, bytes: busy ? (t.size || 0) : 0,
+                             info: !busy ? "" : t.status === "error" ? "Erreur (" + (t.error || "?") + ")"
+                                 : Math.floor((t.rx_pct || 0) / 100) + " %" };
+                });
+                // Ready titles: size = their files (one small listing each, LAN only).
+                var left = out.length + 1, settle = function () { if (--left === 0) cb(null, out); };
+                out.forEach(function (x) {
+                    if (x.taskId >= 0) return settle();
+                    client.fs.ls(x.path).read().then(function (inner) {
+                        x.bytes = (inner || []).reduce(function (n, f) { return n + (f.type === "file" ? (f.size || 0) : 0); }, 0);
+                        settle();
+                    }, settle);
+                });
+                settle();
             }, function (e) { fail(function (m) { cb(m, []); })(e); });
+        });
+    }
+
+    // cb(err, freeBytes, totalBytes) of the partition holding the PerfPlay folder.
+    function space(cb) {
+        ensure(function (err) {
+            if (err) return cb(err);
+            client.storage.disk.read().then(function (disks) {
+                var want = bare(root), best = null;
+                (disks || []).forEach(function (d) {
+                    (d.partitions || []).forEach(function (pt) {
+                        var path = bare(pt.path || "");
+                        if (!best || (path && want.indexOf(path) === 0 && path.length > best.path.length))
+                            best = { path: path, free: pt.free_bytes || 0, total: pt.total_bytes || 0 };
+                    });
+                });
+                if (best) cb(null, best.free, best.total); else cb("disque introuvable");
+            }, fail(cb));
+        });
+    }
+
+    // Stops a running download, then deletes the title folder (Freebox OS removes it in the background).
+    function remove(x, cb) {
+        ensure(function (err) {
+            if (err) return cb(err);
+            var rm = function () { return client.fs.rm.create({ files: [x.path] }); };
+            (x.taskId >= 0 ? client.downloads(x.taskId).destroy().then(rm, rm) : rm()).then(function () { cb(null); }, fail(cb));
         });
     }
 

@@ -17,6 +17,7 @@ Item {
     property Item prev: null        // typed Item: becomes null if that delegate is destroyed meanwhile
     property string message: ""
     property bool busy: false
+    property int dlAt: -1           // index of "Télécharger sur la Freebox" still waiting for its size
     property int gen: 0             // bumped on open/close: late answers of a closed menu are dropped
 
     visible: false
@@ -27,7 +28,13 @@ Item {
         return Math.floor(s / 3600) + ":" + (m < 10 ? "0" : "") + m + ":" + (r < 10 ? "0" : "") + r;
     }
 
+    function mediaBytes(m) {
+        var part = ((((m && m.Media) || [])[0] || {}).Part || [])[0] || {};
+        return Number(part.size) || 0;
+    }
+
     function open(e, extra) {
+        dlAt = -1;
         var a = [], off = Number(e.viewOffset) || 0, seen = Number(e.viewCount) > 0;
         var leaves = Number(e.leafCount) || 0, viewed = Number(e.viewedLeafCount) || 0;
         if (e.type === "movie" || e.type === "episode") {
@@ -41,7 +48,12 @@ Item {
             if (e.type === "episode" && e.grandparentRatingKey)
                 a.push({ label: "Aller à la série", run: function () { go("pages/ShowPage.qml", e.grandparentRatingKey); } });
             if (showInfo) a.push({ label: "Infos", run: function () { go("pages/DetailPage.qml", e.ratingKey); } });
-            if (DiskRef.get() && DiskRef.get().available) a.push({ label: "Télécharger sur la Freebox", run: download });
+            if (DiskRef.get() && DiskRef.get().available) {
+                var b = mediaBytes(e);
+                dlAt = a.length;
+                a.push({ label: "Télécharger sur la Freebox" + (b ? "  ·  " + DiskRef.get().sizeText(b) : ""), run: download });
+                if (b) dlAt = -1;
+            }
         } else {
             a.push({ label: "Ouvrir", run: openShow });
             if (viewed < leaves) a.push({ label: "Marquer comme vu", run: function () { act("markWatched"); } });
@@ -60,6 +72,19 @@ Item {
         visible = true;
         list.currentIndex = 0;
         list.forceActiveFocus();
+        if (dlAt >= 0) sizeLater(e.ratingKey, dlAt);
+    }
+
+    // Home rows carry no file size: fetch it once the menu is up, then add it to the download label.
+    function sizeLater(key, at) {
+        var self = root, g = gen;
+        Plex.metadata(key, function (err, m) {
+            if (!self.alive || g !== self.gen || err || !self.mediaBytes(m)) return;
+            var a = self.actions.slice(), i = list.currentIndex;
+            a[at] = { label: a[at].label + "  ·  " + DiskRef.get().sizeText(self.mediaBytes(m)), run: a[at].run };
+            self.actions = a;
+            list.currentIndex = i;
+        });
     }
 
     function close() {
