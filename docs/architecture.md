@@ -320,3 +320,35 @@ Actions by type (French labels, only those that apply):
   ShowPage reloads the current season; DetailPage reloads its metadata.
 - Watched mark on posters/episode rows (small orange corner when unwatched, like Plex) is allowed if it costs
   one Rectangle per delegate at most.
+
+## v1.4 (wave 2): search
+
+### Owners
+| File | Owner |
+| --- | --- |
+| `app/pages/SearchPage.qml` | search |
+| `Plex.search` in Plex.js, `/hubs/search` in fakeplex | api / fakeplex |
+| Entry points in HomePage / LibraryPage | profiles / library |
+
+### Plex.js addition (api)
+```
+search(query, cb)   // GET /hubs/search?query=Q&limit=30&includeCollections=0 → flatten Hub[].Metadata[]
+                    // keep types movie, show, season, episode; same entry fields as the item menu (v1.3) + thumb, year,
+                    // grandparentTitle, parentIndex, index; order: movies, shows, episodes; empty query → cb(null, [])
+```
+fakeplex: `/hubs/search` matching titles (case and accent insensitive) across movies, shows, episodes, as Hubs by type.
+
+### SearchPage (search)
+- Field at the top: a `TextInput` (the box shows Free's own virtual keyboard through the Qt input method:
+  `inputMethodHints: Qt.ImhNoPredictiveText`, call `Qt.inputMethod.show()` when the field gets focus or on OK).
+  On the Mac, typing goes straight into the field. Placeholder "Rechercher un film, une série, un épisode…".
+- Results as you type: 400 ms debounce, generation counter drops older answers, one request at a time.
+  Results in a Poster grid (same Poster component, same perf rules); episodes show "Série · SxxEyy".
+  Down from the field → grid, Up from the first grid row → field. OK → DetailPage (movie, episode) or ShowPage
+  (show, season). Green → ItemMenu (v1.3). States: "Tapez au moins 2 lettres", "Recherche…", "Aucun résultat".
+- The page stays alive in PageStack: Back from a result returns to the same query and results.
+- If the box shows no virtual keyboard when the field has focus, report it (lead will add an on-screen letter grid).
+
+### Entry points
+- Blue key (`Key_Search`, keyboard `/`) on Home and in a Library opens SearchPage.
+- Home: a "Rechercher" tile first in the "Bibliothèques" row (OK → SearchPage).
