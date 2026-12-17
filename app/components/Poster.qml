@@ -9,7 +9,7 @@ Rectangle {
     property string thumb
     property string title
     property real progress: 0   // 0..1, 0 = no bar
-    property bool unwatched: false
+    property bool watched: false
 
     width: 150
     height: 225
@@ -43,13 +43,18 @@ Rectangle {
         color: "#E5A00D"
     }
 
-    Rectangle {
-        visible: root.unwatched
-        anchors.top: parent.top
-        anchors.right: parent.right
-        width: 18
-        height: 18
-        color: "#E5A00D"
+    Rectangle {   // watched badge
+        visible: root.watched
+        anchors { top: parent.top; right: parent.right; margins: 6 }
+        width: 26
+        height: 26
+        radius: 13
+        color: "#2BA84A"
+        Image {
+            anchors.centerIn: parent
+            source: "../images/check.png"
+            smooth: false
+        }
     }
 
     // Drawn over the image (a parent's own border is hidden by its children); fixed image size = no re-layout on focus.

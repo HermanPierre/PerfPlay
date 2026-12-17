@@ -106,14 +106,26 @@ FocusScope {
                 if (!self.alive)
                     return;
                 secs = err ? [] : secs || [];
-                for (var k = 0; k < secs.length; ++k) {
-                    addRow(rows.count, String(secs[k].key), "Ajoutés récemment — " + secs[k].title);
-                    load(String(secs[k].key));
-                }
-                fill(rid, err, [{ type: "search", title: "Rechercher", sub: "Touche bleue" }].concat(secs.map(function (s) {
-                    return { type: "section", ratingKey: String(s.key), title: String(s.title || ""),
-                             sub: s.type === "show" ? "Séries" : "Films" };
-                })));
+                // Favorite libraries only when there are some (Plex behaviour); the others stay reachable
+                // through "Toutes les bibliothèques", never on Home.
+                Plex.favoriteLibraries(function (e2, favs) {
+                    if (!self.alive)
+                        return;
+                    var shown = favs.map(function (key) {
+                        return secs.filter(function (s) { return String(s.key) === key; })[0];
+                    }).filter(Boolean);
+                    if (!shown.length)
+                        shown = secs;
+                    for (var k = 0; k < shown.length; ++k) {
+                        addRow(rows.count, String(shown[k].key), "Ajoutés récemment — " + shown[k].title);
+                        load(String(shown[k].key));
+                    }
+                    fill(rid, err, [{ type: "search", title: "Rechercher", sub: "" }].concat(shown.map(function (s) {
+                        return { type: "section", ratingKey: String(s.key), title: String(s.title || ""),
+                                 sub: s.type === "show" ? "Séries" : "Films" };
+                    }), shown.length < secs.length
+                        ? [{ type: "all", title: "Toutes les bibliothèques", sub: secs.length + " bibliothèques" }] : []));
+                });
             });
         } else {
             Plex.recentlyAdded(rid, done);
@@ -125,6 +137,8 @@ FocusScope {
             return;
         if (m.type === "search")
             stack.push("pages/SearchPage.qml");
+        else if (m.type === "all")
+            stack.push("pages/LibrariesPage.qml");
         else if (m.type === "section")
             stack.push("pages/LibraryPage.qml", { sectionKey: m.ratingKey, title: m.title });
         else if (m.type === "movie" || m.type === "episode")
@@ -194,6 +208,7 @@ FocusScope {
             title: model.title
             thumb: model.thumb
             progress: model.progress
+            watched: model.type === "show" ? model.leafCount > 0 && model.viewedLeafCount >= model.leafCount : model.viewCount > 0
         }
     }
 
@@ -247,13 +262,11 @@ FocusScope {
                 color: "#b4b4bc"
                 font.pixelSize: 24
             }
-            Text {
+            KeyHint {
                 anchors.right: parent.right
                 anchors.rightMargin: 40
                 anchors.verticalCenter: parent.verticalCenter
-                text: "Vert : menu   ·   Bleu : rechercher"
-                color: "#6e6e78"
-                font.pixelSize: 22
+                keys: [{ key: "green", text: "menu" }, { key: "blue", text: "rechercher" }]
             }
         }
 

@@ -1,5 +1,6 @@
 import QtQuick 2.7
 import QtMultimedia 5.5
+import "../components"
 import "../plex/Plex.js" as Plex
 
 FocusScope {
@@ -446,6 +447,10 @@ FocusScope {
             text: page.fmt(page.shownMs) + " / " + page.fmt(page.durationMs)
                 + (player.playbackState === MediaPlayer.PausedState ? "   Pause" : "")
         }
+        KeyHint {
+            anchors { right: parent.right; top: bar.bottom; rightMargin: 40; topMargin: 16 }
+            keys: [{ key: "green", text: "audio, sous-titres, qualité" }]
+        }
     }
 
     Rectangle {
@@ -464,11 +469,9 @@ FocusScope {
                 font.pixelSize: 30
                 text: "Impossible de lire cette vidéo."
             }
-            Text {
+            KeyHint {
                 anchors.horizontalCenter: parent.horizontalCenter
-                color: "#E5A00D"
-                font.pixelSize: 26
-                text: "OK = réessayer, Retour = quitter"
+                keys: [{ key: "ok", text: "réessayer" }, { key: "back", text: "quitter" }]
             }
         }
     }
@@ -518,13 +521,11 @@ FocusScope {
                 }
             }
         }
-        Text {
+        KeyHint {
             id: menuHint
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 28 }
-            wrapMode: Text.Wrap
-            font.pixelSize: 22
-            color: "#B0B0B8"
-            text: "Gauche/Droite : onglet · OK : choisir · Retour : fermer"
+            anchors { left: parent.left; bottom: parent.bottom; margins: 28 }
+            spacing: 16
+            keys: [{ key: "leftright", text: "onglet" }, { key: "ok", text: "choisir" }, { key: "back", text: "fermer" }]
         }
     }
 }

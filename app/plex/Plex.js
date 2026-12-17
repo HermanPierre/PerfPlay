@@ -260,6 +260,30 @@ function connect(srv, cb) {
 
 // --- browse
 
+// Favorite libraries (the heart in the Plex apps), synced on the account of the current profile:
+// section keys of the current server, in the user's order. Any error or no favorite → [] (Home shows every library).
+function favoriteLibraries(cb) {
+    var base = !cfg.plexTv || cfg.plexTv === "https://plex.tv" ? "https://clients.plex.tv" : cfg.plexTv;
+    request("GET", base + "/api/v2/user/settings?key=favoriteLibraries&sharedSettings=1", userToken, BROWSE_MS, function (err, body) {
+        var list = [];
+        try {
+            var d = body;
+            if (Array.isArray(d)) d = d.filter(function (s) { return s && s.id === "favoriteLibraries"; })[0] || {};
+            if (d && typeof d.value === "string") d = JSON.parse(d.value);
+            list = ((d && d.libraries) || []).filter(function (l) {
+                return l && server && l.serverId === server.machineIdentifier;
+            }).map(function (l) {
+                var m = String(l.key || "").match(/(\d+)\/?$/);
+                return m ? m[1] : "";
+            }).filter(Boolean);
+        } catch (e) {
+            list = [];
+        }
+        console.log("Favorite libraries:", err || list.length);   // unverified API: keep visible in the box logs
+        cb(null, err ? [] : list);
+    });
+}
+
 function sections(cb) {
     pms("GET", "/library/sections", null, mc(cb, function (c) {
         return (c.Directory || []).filter(function (d) { return d.type === "movie" || d.type === "show"; });

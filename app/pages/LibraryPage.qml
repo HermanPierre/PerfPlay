@@ -285,14 +285,7 @@ FocusScope {
             height: 240
             title: model.title
             thumb: model.thumb
-
-            Rectangle {   // unwatched corner mark (v1.3)
-                visible: model.type === "show" ? model.viewedLeafCount < model.leafCount : model.viewCount === 0
-                anchors { top: parent.top; right: parent.right }
-                width: 22
-                height: 22
-                color: "#E5A00D"
-            }
+            watched: model.type === "show" ? model.leafCount > 0 && model.viewedLeafCount >= model.leafCount : model.viewCount > 0
         }
     }
 

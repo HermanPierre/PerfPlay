@@ -1,10 +1,12 @@
 import QtQuick 2.7
+import "../components"
 import "../plex/Plex.js" as Plex
 
 // "Qui regarde ?": Plex Home profile choice, with the profile PIN when it is protected.
 FocusScope {
     id: page
     property var stack
+    readonly property string serverId: (Plex.state().server || {}).machineIdentifier || ""   // before switchUser clears it
     anchors.fill: parent
 
     property bool alive: true
@@ -21,9 +23,10 @@ FocusScope {
             if (!page || !page.alive)
                 return;
             users = res || [];
-            message = users.length ? "" : "Aucun profil trouvé.";
-            if (!users.length)
-                stack.clear("pages/LoginPage.qml"); // no Plex Home: carry on with the account itself
+            message = "";
+            // No Plex Home (or plex.tv unreachable): carry on with the account itself.
+            if (users.length < 2)
+                return stack.clear(Plex.state().server ? "pages/HomePage.qml" : "pages/LoginPage.qml");
             list.forceActiveFocus();
         });
     }
@@ -45,7 +48,8 @@ FocusScope {
             if (!page || !page.alive)
                 return;
             if (!err)
-                return stack.clear("pages/LoginPage.qml"); // token set: LoginPage goes straight to the server
+                // token set: LoginPage reconnects to the server in use before the switch, without asking
+                return stack.clear("pages/LoginPage.qml", { preferServer: serverId });
             pin = "";
             message = err === "PIN" ? "Code incorrect, réessayez." : err;
             if (!chosen)
@@ -85,8 +89,6 @@ FocusScope {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: 150; height: 150; radius: 75
                 color: "#2a2a32"
-                border.width: current ? 5 : 0
-                border.color: "#E5A00D"
                 Text {
                     anchors.centerIn: parent
                     text: (modelData.title || "?").charAt(0).toUpperCase()
@@ -97,14 +99,28 @@ FocusScope {
                 Image {
                     id: img
                     anchors.fill: parent
-                    anchors.margins: 6
                     source: modelData.thumb || ""
-                    sourceSize { width: 140; height: 140 }
+                    sourceSize { width: 150; height: 150 }
                     asynchronous: true
                     cache: true
                     smooth: false
                     fillMode: Image.PreserveAspectCrop
                     visible: status === Image.Ready
+                }
+                Image {   // rounds the square picture (page colour outside the disc)
+                    anchors.fill: parent
+                    source: "../images/avatar-mask.png"
+                    visible: img.visible
+                }
+                Rectangle {   // focus ring
+                    visible: current
+                    anchors.fill: parent
+                    anchors.margins: -8
+                    radius: width / 2
+                    color: "transparent"
+                    border.width: 4
+                    border.color: "white"
+                    antialiasing: true
                 }
             }
             Text {
@@ -167,10 +183,16 @@ FocusScope {
     }
 
     Text {
+        visible: message !== ""
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 80 }
-        text: message || (chosen ? "Tapez le code avec les touches numériques   ·   Retour = autre profil"
-                                 : "OK = choisir")
-        color: message ? "white" : "#6e6e78"
+        text: message
+        color: "white"
         font.pixelSize: 24
+    }
+    KeyHint {
+        visible: message === ""
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 80 }
+        keys: chosen ? [{ key: "digits", text: "taper le code" }, { key: "back", text: "autre profil" }]
+                     : [{ key: "ok", text: "choisir" }]
     }
 }

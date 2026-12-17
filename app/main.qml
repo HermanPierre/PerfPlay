@@ -57,6 +57,8 @@ Application {
             clearTimeout: clearTimeout,
             save: store.save
         });
-        stack.push(s.userToken && s.server ? "pages/HomePage.qml" : "pages/LoginPage.qml");
+        // Every start asks "Qui regarde ?" on a Plex Home account: never reopen the last profile on its own
+        // (it may be PIN-protected). ProfilePage goes straight to Home when there is no Plex Home.
+        stack.push(s.userToken && s.server ? "pages/ProfilePage.qml" : "pages/LoginPage.qml");
     }
 }

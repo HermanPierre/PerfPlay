@@ -150,6 +150,8 @@ FocusScope {
             height: 240
             title: page.label(modelData)
             thumb: String(modelData.type === "episode" && modelData.grandparentThumb ? modelData.grandparentThumb : modelData.thumb || "")
+            watched: modelData.type === "show" || modelData.type === "season"
+                ? +modelData.leafCount > 0 && +modelData.viewedLeafCount >= +modelData.leafCount : +modelData.viewCount > 0
         }
     }
 

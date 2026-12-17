@@ -1,4 +1,5 @@
 import QtQuick 2.7
+import "../components"
 import "../plex/Plex.js" as Plex
 
 // PIN login (plex.tv/link), then server choice and connection.
@@ -11,13 +12,14 @@ FocusScope {
     property int step: 0          // bumped by every request: answers of an older step are dropped
     property string phase: "wait" // wait | pin | list | error
     property string message: ""
-    property string hint: ""
+    property var hint: []          // KeyHint keys
     property string code: ""
     property var pinId
     property real expiresAt: 0
     property var servers: []
     property var retry
     property bool canPickOther: false
+    property string preferServer: ""   // machineIdentifier to reconnect to without asking (profile switch)
 
     function guard(fn) {
         var s = ++step;
@@ -31,15 +33,15 @@ FocusScope {
     function wait(msg) {
         phase = "wait";
         message = msg;
-        hint = "";
+        hint = [];
     }
 
     function fail(msg, again, other) {
         retry = again;
         canPickOther = !!other;
         message = msg;
-        hint = "OK = réessayer" + (other ? "   ·   Retour = autre serveur" : "")
-            + (Plex.state().userToken ? "   ·   Vert = changer de compte" : "");
+        hint = [{ key: "ok", text: "réessayer" }].concat(other ? [{ key: "back", text: "autre serveur" }] : [],
+            Plex.state().userToken ? [{ key: "green", text: "changer de compte" }] : []);
         phase = "error";
     }
 
@@ -54,7 +56,7 @@ FocusScope {
             // shortcut: 300 s if Plex.js drops expiresIn; checkPin's 404 still renews the code
             expiresAt = Date.now() + (pin.expiresIn || 300) * 1000;
             phase = "pin";
-            hint = "";
+            hint = [];
             poll.start();
         }));
     }
@@ -65,6 +67,9 @@ FocusScope {
             if (err)
                 return fail("Impossible de récupérer vos serveurs.\n" + err, findServers);
             servers = list || [];
+            for (var i = 0; i < servers.length; ++i)
+                if (preferServer && servers[i].machineIdentifier === preferServer)
+                    return connectTo(i);
             if (!servers.length)
                 fail("Aucun serveur Plex n'est associé à ce compte.", findServers);
             else if (servers.length === 1)
@@ -87,7 +92,7 @@ FocusScope {
 
     function showList() {
         phase = "list";
-        hint = "OK = se connecter";
+        hint = [{ key: "ok", text: "se connecter" }];
     }
 
     function connectTo(i) {
@@ -200,14 +205,10 @@ FocusScope {
             }
         }
 
-        Text {
-            width: parent.width
-            visible: hint !== ""
-            text: hint
-            color: "#B0B0B8"
-            font.pixelSize: 24
-            wrapMode: Text.Wrap
-            horizontalAlignment: Text.AlignHCenter
+        KeyHint {
+            visible: hint.length > 0
+            anchors.horizontalCenter: parent.horizontalCenter
+            keys: hint
         }
     }
 }
