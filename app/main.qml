@@ -60,6 +60,7 @@ Application {
             server: s.server,
             profile: s.profile,
             trackPrefs: s.trackPrefs,
+            downloads: s.downloads,
             plexTv: arg("plex-tv") || "https://plex.tv",
             setTimeout: setTimeout,
             clearTimeout: clearTimeout,

@@ -2,6 +2,7 @@ import QtQuick 2.7
 import QtMultimedia 5.5
 import "../components"
 import "../plex/Plex.js" as Plex
+import "../plex/DiskRef.js" as DiskRef
 
 FocusScope {
     id: page
@@ -14,9 +15,10 @@ FocusScope {
 
     property bool alive: true
     property var p: null            // current Plex.playback() result, null when no session
-    property var localUrls: []      // offline copy on the Freebox disk (DownloadsPage): no Plex session, URLs tried in order
+    property var localUrls: []      // offline copy on the Freebox disk: URLs tried in order, then Plex for a linked item
     property int localAt: 0
     readonly property bool local: localUrls.length > 0
+    readonly property bool linked: !!(item && item.ratingKey)   // a Plex item, not a bare file from Téléchargements
     property bool failed: false
     property bool switching: false
     property real resumeMs: 0       // absolute position kept when the session ends (error screen, retry)
@@ -93,7 +95,7 @@ FocusScope {
         if (transcode)
             Plex.stopTranscode(p.session);
         // HLS fails on the real box (measured), so transcodes start with progressive http
-        var r = local ? { url: localUrls[localAt], protocol: "direct", offsetMs: ms, session: "" }
+        var r = local ? { url: localUrls[localAt], protocol: "direct", offsetMs: ms, session: Plex.uuid() }
             : Plex.playback(item, { offsetMs: ms, maxVideoBitrate: maxKbps,
                 protocol: protocol || (!maxKbps && Plex.canDirectPlay(item) ? "direct" : "http") });
         if (local) console.log("Player: local candidate", localAt);
@@ -109,12 +111,31 @@ FocusScope {
         player.play();
     }
 
+    // Plays the offline copy on the Freebox disk when it plays the same as Plex would (original file, no transcode),
+    // else Plex; also Plex when the disk has not answered within 3 s.
+    function begin(ms) {
+        var d = DiskRef.get(), self = page, it = item;
+        if (local || !d || !Plex.downloadPath(item.ratingKey) || maxKbps || !Plex.canDirectPlay(item, true))
+            return start(ms);
+        var go = function (u) {
+            localWait.cb = null;
+            localWait.stop();
+            if (!self.alive || self.item !== it || self.p) return;
+            self.localUrls = u;
+            self.localAt = 0;
+            self.start(ms);
+        };
+        localWait.cb = go;
+        localWait.restart();
+        d.localFor(item.ratingKey, function (u) { if (localWait.cb === go) go(u); });
+    }
+
     // timeline "stopped" + stopTranscode, keeps the position for a retry.
     function endSession() {
         if (!p)
             return;
         resumeMs = posMs;
-        if (!local) Plex.timeline(item, "stopped", Math.round(resumeMs), p.session);
+        Plex.timeline(item, "stopped", Math.round(resumeMs), p.session);   // no-op for a bare file
         if (transcode)
             Plex.stopTranscode(p.session);
         p = null;
@@ -131,10 +152,13 @@ FocusScope {
     function fallback() {
         if (!alive || !p || failed)
             return;
-        if (local) {   // next Freebox share address (LAN ones first, public last), then the error screen
+        if (local) {   // next Freebox share address (LAN ones first, public last), then Plex, then the error screen
             if (localAt + 1 >= localUrls.length) {
                 localAt = 0;
-                return fail();
+                if (!linked)
+                    return fail();
+                localUrls = [];
+                return start(posMs);
             }
             localAt++;
             return start(posMs);
@@ -183,7 +207,7 @@ FocusScope {
     }
 
     function openMenu() {
-        if (local) return;   // tracks and quality are chosen by the Plex server: nothing to switch on a local file
+        if (local && !linked) return;   // tracks and quality are chosen by the Plex server: nothing to switch on a bare file
         epOpen = false;
         menuTab = 0;
         buildMenu();
@@ -198,6 +222,7 @@ FocusScope {
             return;
         switchText = "Changement de piste…";
         switching = true;
+        localUrls = [];   // a local file only has its default tracks: the choice plays from the Plex server
         if (tab === 2) {
             maxKbps = e.id;
             return start(at);
@@ -234,7 +259,7 @@ FocusScope {
     }
 
     function report() {
-        if (alive && p && plexState && !local)
+        if (alive && p && plexState)
             Plex.timeline(item, plexState, Math.round(posMs), p.session);
     }
 
@@ -406,7 +431,9 @@ FocusScope {
             self.item = m;
             self.upState = 0;
             self.showOsd();
-            Plex.applyShowTracks(m, function () { if (self.alive && self.item === m) self.start(self.offsetMs); });
+            self.localUrls = [];
+            self.localAt = 0;
+            Plex.applyShowTracks(m, function () { if (self.alive && self.item === m) self.begin(self.offsetMs); });
         });
     }
 
@@ -483,7 +510,7 @@ FocusScope {
     Component.onCompleted: {
         showOsd();
         var self = page;   // entry points that skip DetailPage (item menu "Reprendre") get the show's languages too
-        Plex.applyShowTracks(item, function () { if (self.alive) self.start(self.offsetMs); });
+        Plex.applyShowTracks(item, function () { if (self.alive) self.begin(self.offsetMs); });
     }
     Component.onDestruction: {
         endSession();
@@ -582,6 +609,7 @@ FocusScope {
         fillMode: VideoOutput.PreserveAspectFit
     }
 
+    Timer { id: localWait; interval: 3000; property var cb: null; onTriggered: if (cb) cb([]) }   // begin(): disk too slow
     // No progress for 10 s while playing (not paused, not seeking) = this mode does not work here.
     Timer {
         id: watchdog
@@ -664,7 +692,7 @@ FocusScope {
             anchors { right: parent.right; top: parent.top; margins: 40; topMargin: 28 }
             color: "#E5A00D"
             font.pixelSize: 24
-            text: !page.p ? "" : page.local ? "Disque Freebox" : !page.transcode ? "Direct" : page.burn ? "Sous-titres incrustés" : "Transcodage"
+            text: !page.p ? "" : page.local ? "Fichier local" : !page.transcode ? "Direct" : page.burn ? "Sous-titres incrustés" : "Transcodage"
         }
         Rectangle {
             id: bar
@@ -687,7 +715,7 @@ FocusScope {
                 + (player.playbackState === MediaPlayer.PausedState ? "   Pause" : "")
         }
         KeyHint {
-            visible: !page.local
+            visible: !page.local || page.linked
             anchors { right: parent.right; top: bar.bottom; rightMargin: 40; topMargin: 16 }
             keys: [{ key: "green", text: "audio, sous-titres, qualité" }]
         }

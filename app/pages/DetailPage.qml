@@ -1,5 +1,6 @@
 import QtQuick 2.7
 import "../plex/Plex.js" as Plex
+import "../plex/DiskRef.js" as DiskRef
 import "../components"
 
 // Movie/episode detail. Audio/subtitle choice is stored server-side (selectStreams): the box cannot switch tracks.
@@ -72,6 +73,21 @@ FocusScope {
     }
     function trackName(s) { return s.displayTitle || s.language || s.codec || "?"; }
 
+    function download() {
+        if (Plex.downloadPath(item.ratingKey)) {
+            message = "Déjà sur la Freebox : Accueil > Téléchargements";
+            return;
+        }
+        var self = page, it = item;
+        message = "Envoi à la Freebox…";
+        DiskRef.get().download(it, function (err) {
+            if (!self.alive) return;
+            if (err) return self.fail(err, self.download);
+            self.message = "Téléchargement lancé : Accueil > Téléchargements";
+            if (self.item === it) self.refresh();
+        });
+    }
+
     function refresh() {
         var off = parseInt(item.viewOffset) || 0, a = selected(2), s = selected(3), i = buttons.currentIndex;
         buttonModel.clear();
@@ -80,6 +96,9 @@ FocusScope {
         if (a) buttonModel.append({ act: "audio", label: "Audio : " + trackName(a) });
         if (streams(3).length) buttonModel.append({ act: "subs", label: "Sous-titres : " + (s ? trackName(s) : "Aucun") });
         if (item.type === "episode" && item.grandparentRatingKey) buttonModel.append({ act: "show", label: "Saisons et épisodes" });
+        if (DiskRef.get() && DiskRef.get().available && part.key)
+            buttonModel.append({ act: "download", label: Plex.downloadPath(item.ratingKey) ? "Sur la Freebox"
+                : "Télécharger sur la Freebox" + (part.size ? "  ·  " + DiskRef.get().sizeText(Number(part.size)) : "") });
         buttons.currentIndex = Math.min(Math.max(i, 0), buttonModel.count - 1);
     }
 
@@ -137,6 +156,8 @@ FocusScope {
         var act = buttons.currentIndex < 0 ? "" : buttonModel.get(buttons.currentIndex).act;
         if (act === "audio" || act === "subs")
             openPicker(act);
+        else if (act === "download")
+            download();
         else if (act === "show" && fromShow)
             stack.pop();
         else if (act === "show")
@@ -183,7 +204,8 @@ FocusScope {
             width: parent.width
             text: item.summary || ""
             color: "white"; font.pixelSize: 22
-            wrapMode: Text.WordWrap; maximumLineCount: 5; elide: Text.ElideRight
+            // fewer summary lines when there are more buttons, so the last button stays on screen (685 px tall)
+            wrapMode: Text.WordWrap; maximumLineCount: Math.max(2, 8 - buttonModel.count); elide: Text.ElideRight
         }
         Text {
             text: tech()

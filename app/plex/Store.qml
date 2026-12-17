@@ -37,7 +37,8 @@ QtObject {
         }
         s = s || {};
         return { clientId: s.clientId || "", userToken: s.userToken || "", server: s.server || null,
-                 profile: s.profile || "", trackPrefs: s.trackPrefs || {} };
+                 profile: s.profile || "", trackPrefs: s.trackPrefs || {},
+                 downloads: s.downloads || {} };
     }
 
     function save(obj) {

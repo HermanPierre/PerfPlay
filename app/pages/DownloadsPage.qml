@@ -1,6 +1,7 @@
 import QtQuick 2.7
 import "../components"
 import "../plex/DiskRef.js" as DiskRef
+import "../plex/Plex.js" as Plex
 
 // Offline copies on the Freebox Server disk (app/plex/Disk.qml). Refreshes while something downloads.
 FocusScope {
@@ -36,14 +37,21 @@ FocusScope {
         });
     }
 
+    // A copy linked to its Plex item plays with the item's metadata (episode strip, next episode, progress sent to Plex);
+    // without it (old folder, other server, no internet) it plays as a bare file.
     function play(x) {
-        var self = page;
+        var self = page, name = x.name, rk = x.ratingKey;   // x is a model row: the 5 s refresh may replace it
         message = "Ouverture…";
         DiskRef.get().urls(x.path, function (err, urls) {
             if (!self.alive) return;
             if (err) { self.message = "Erreur : " + err; return; }
-            self.message = "";
-            self.stack.push("pages/PlayerPage.qml", { item: { title: x.name, type: "local" }, localUrls: urls });
+            var push = function (it) {
+                if (!self.alive) return;
+                self.message = "";
+                self.stack.push("pages/PlayerPage.qml", { item: it, localUrls: urls });
+            };
+            if (!rk) return push({ title: name, type: "local" });
+            Plex.metadata(rk, function (e, m) { push(!e && m && m.ratingKey ? m : { title: name, type: "local" }); });
         });
     }
 

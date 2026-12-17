@@ -10,6 +10,7 @@ var clientId = "", userToken = "", server = null, profile = "";
 var hlsBroken = false;
 var pending = [];     // cancel functions of in-flight requests
 var trackPrefs = {};  // profile|showKey -> {a: audio language, s: subtitle language or null = none, f: forced}
+var downloads = {};   // "<server id, 8 chars>-<ratingKey>" -> base64 folder path of the offline copy (Disk.qml syncs it)
 var selections = {};  // partId -> {2: audioStreamID, 3: subtitleStreamID} from the last selectStreams()
 
 function uuid() {
@@ -138,6 +139,7 @@ function init(c) {
     server = cfg.server || null;
     profile = cfg.profile || "";
     trackPrefs = cfg.trackPrefs || {};
+    downloads = cfg.downloads || {};
     if (!clientId) {
         clientId = uuid();
         save();
@@ -145,7 +147,8 @@ function init(c) {
 }
 
 function state() {
-    return { clientId: clientId, userToken: userToken, server: server, profile: profile, trackPrefs: trackPrefs };
+    return { clientId: clientId, userToken: userToken, server: server, profile: profile, trackPrefs: trackPrefs,
+             downloads: downloads };
 }
 
 function logout() {
@@ -400,9 +403,10 @@ function selectedStream(part, type) {
     return list.filter(function (s) { return s.selected; })[0] || (type === 2 ? list[0] || null : null);
 }
 
-function canDirectPlay(item) {
+// anyNetwork: ignore the relay rule (the offline copy on the Freebox disk does not go through the Plex relay).
+function canDirectPlay(item, anyNetwork) {
     var m = firstMedia(item), p = firstPart(item);
-    if (!p || !p.key || (server && server.relay)) return false;
+    if (!p || !p.key || (server && server.relay && !anyNetwork)) return false;
     if (DIRECT_CONTAINERS.indexOf(String(m.container || p.container).toLowerCase()) < 0) return false;
 
     var v = streamsOf(p, 1)[0] || {};
@@ -477,6 +481,11 @@ function playback(item, opts) {
     }
     return res;
 }
+
+// Offline copies: the tag goes in the folder name, so a copy is only linked back on the server it came from.
+function downloadTag(rk) { return server && rk ? String(server.machineIdentifier || "").slice(0, 8) + "-" + rk : ""; }
+function downloadPath(rk) { return downloads[downloadTag(rk)] || ""; }
+function setDownloads(map) { downloads = map || {}; save(); }
 
 function markHlsBroken() {
     hlsBroken = true;

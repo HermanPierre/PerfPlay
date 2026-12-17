@@ -110,18 +110,27 @@ QtObject {
     function download(item, cb) {
         var part = (((item.Media || [])[0] || {}).Part || [])[0], srv = Plex.state().server;
         if (!part || !part.key || !srv) return cb("Fichier introuvable");
+        var tag = Plex.downloadTag(item.ratingKey), path = "";
         ensure(function (err) {
             if (err) return cb(err);
-            folder(root, title(item)).then(function (dir) {
+            // " [tag]" links the folder back to its Plex item (player menus, local file preferred from the library).
+            folder(root, title(item) + (tag ? " [" + tag + "]" : "")).then(function (dir) {
+                path = dir;
                 // shortcut: the profile's server token sits in the task until list() deletes the finished task.
                 return client.downloads.add.create({ download_url: srv.uri + part.key + "?download=1&X-Plex-Token=" + srv.token,
                                                      download_dir: dir });
-            }).then(function () { cb(null); }, fail(cb));
+            }).then(function () {
+                var map = Plex.state().downloads;
+                if (tag) map[tag] = path;
+                Plex.setDownloads(map);
+                cb(null);
+            }, fail(cb));
         });
     }
 
-    // cb(err, [{name, path, info, bytes, taskId}]): info "" = ready, else progress or error text; taskId -1 when
-    // no download runs. Deletes finished tasks (the files stay) so the Plex token does not linger in Freebox OS.
+    // cb(err, [{name, path, info, bytes, taskId, tag, ratingKey}]): info "" = ready, else progress or error text; taskId -1
+    // when no download runs; ratingKey "" unless the copy comes from the current server. Deletes finished tasks (the files
+    // stay) so the Plex token does not linger in Freebox OS, and resyncs Plex.downloadPath() with the disk.
     function list(cb) {
         ensure(function (err) {
             if (err) return cb(err, []);
@@ -130,14 +139,18 @@ QtObject {
                 tasks = t || [];
                 return client.fs.ls(root).read();
             }).then(function (files) {
+                var tags = {};
                 var out = (files || []).filter(function (f) { return f.type === "dir" && f.name.charAt(0) !== "."; }).map(function (f) {
                     var t = tasks.filter(function (x) { return x.download_dir && bare(x.download_dir) === bare(f.path); })[0];
                     if (t && t.status === "done") client.downloads(t.id).destroy();
-                    var busy = !!t && t.status !== "done";
-                    return { name: f.name, path: f.path, taskId: busy ? t.id : -1, bytes: busy ? (t.size || 0) : 0,
+                    var busy = !!t && t.status !== "done", m = f.name.match(/^(.*) \[(\w+-(\d+))\]$/);
+                    if (m) tags[m[2]] = f.path;
+                    return { name: m ? m[1] : f.name, tag: m ? m[2] : "", ratingKey: m && m[2] === Plex.downloadTag(m[3]) ? m[3] : "",
+                             path: f.path, taskId: busy ? t.id : -1, bytes: busy ? (t.size || 0) : 0,
                              info: !busy ? "" : t.status === "error" ? "Erreur (" + (t.error || "?") + ")"
                                  : Math.floor((t.rx_pct || 0) / 100) + " %" };
                 });
+                if (JSON.stringify(tags) !== JSON.stringify(Plex.state().downloads)) Plex.setDownloads(tags);
                 // Ready titles: size = their files (one small listing each, LAN only).
                 var left = out.length + 1, settle = function () { if (--left === 0) cb(null, out); };
                 out.forEach(function (x) {
@@ -174,7 +187,9 @@ QtObject {
     function remove(x, cb) {
         ensure(function (err) {
             if (err) return cb(err);
-            var rm = function () { return client.fs.rm.create({ files: [x.path] }); };
+            var rm = function () { return client.fs.rm.create({ files: [x.path] }); }, map = Plex.state().downloads;
+            if (x.tag) delete map[x.tag];
+            Plex.setDownloads(map);
             (x.taskId >= 0 ? client.downloads(x.taskId).destroy().then(rm, rm) : rm()).then(function () { cb(null); }, fail(cb));
         });
     }
@@ -199,6 +214,20 @@ QtObject {
                 console.log("Disk: share link candidates", out.length);
                 cb(null, out);
             }, function (e) { fail(function (m) { cb(m, []); })(e); });
+        });
+    }
+
+    // cb([urls]) of Plex item rk's offline copy once fully downloaded, [] otherwise (the caller plays from Plex).
+    function localFor(rk, cb) {
+        var path = available ? Plex.downloadPath(rk) : "";
+        if (!path) return cb([]);
+        ensure(function (err) {
+            if (err) return cb([]);
+            client.downloads.read().then(function (t) {
+                if ((t || []).some(function (x) { return x.download_dir && bare(x.download_dir) === bare(path) && x.status !== "done"; }))
+                    return cb([]);
+                urls(path, function (e, u) { cb(e ? [] : u); });
+            }, function () { cb([]); });
         });
     }
 }
