@@ -182,7 +182,16 @@ FocusScope {
         id: bar
         anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 60; rightMargin: 40 }
         height: 90
+        z: 2   // the grid is not clipped (perf): scrolled posters pass under this opaque bar, not over it
         property int sel: 0
+
+        Rectangle {
+            x: -bar.x
+            y: -bar.y
+            width: page.width
+            height: bar.y + bar.height
+            color: "#101014"
+        }
 
         Keys.onLeftPressed: sel = 0
         Keys.onRightPressed: sel = 1
@@ -273,15 +282,25 @@ FocusScope {
         visible: page.popup !== ""
         anchors { right: parent.right; top: bar.bottom; rightMargin: 40 }
         width: 420
-        height: Math.min(popupList.count, 8) * 56 + 32
+        height: Math.min(popupList.count, 8) * 56 + 32 + (sortHint.visible ? sortHint.height + 16 : 0)
         color: "#1A1A20"
         border.color: "#3A3A40"
         border.width: 2
 
+        Text {
+            id: sortHint
+            visible: page.popup === "sort"
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 16 }
+            wrapMode: Text.Wrap
+            font.pixelSize: 22
+            color: "#B0B0B8"
+            text: "Astuce : rechoisir le tri en cours inverse l'ordre (croissant ou décroissant)."
+        }
+
         ListView {
             id: popupList
-            anchors.fill: parent
-            anchors.margins: 16
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16 }
+            height: Math.min(count, 8) * 56
             model: page.popupModel
             interactive: false
             keyNavigationEnabled: true
