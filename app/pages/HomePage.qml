@@ -43,7 +43,8 @@ FocusScope {
             title: ep ? "S" + two(m.parentIndex) + "E" + two(m.index) + " · " + (m.grandparentTitle || "") : String(m.title || ""),
             thumb: String((ep && m.grandparentThumb) || m.thumb || ""),
             progress: m.viewOffset && m.duration ? m.viewOffset / m.duration : 0,
-            sub: m.sub || ""
+            sub: m.sub || "",
+            search: m.type === "search"
         };
     }
 
@@ -193,10 +194,7 @@ FocusScope {
     }
 
     Keys.onPressed: {
-        if (event.key === Qt.Key_Info || event.key === Qt.Key_Slash) {   // yellow: the box keeps blue (Key_Search) for its own search
-            stack.push("pages/SearchPage.qml");
-            event.accepted = true;
-        } else if (event.key === Qt.Key_Menu || event.key === Qt.Key_M) {
+        if (event.key === Qt.Key_Menu || event.key === Qt.Key_M) {
             openMenu();
             event.accepted = true;
         } else if (hasProfiles && (event.key === Qt.Key_Back || event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace)) {
@@ -239,6 +237,11 @@ FocusScope {
                 color: lt.activeFocus ? "black" : "#b4b4bc"
                 font.pixelSize: 22
             }
+            Image {
+                visible: model.search
+                anchors { right: parent.right; bottom: parent.bottom; margins: 20 }
+                source: lt.activeFocus ? "../images/search-dark.png" : "../images/search.png"
+            }
         }
     }
 
@@ -269,7 +272,7 @@ FocusScope {
                 anchors.right: parent.right
                 anchors.rightMargin: 40
                 anchors.verticalCenter: parent.verticalCenter
-                keys: [{ key: "green", text: "menu" }, { key: "yellow", text: "rechercher" }]
+                keys: [{ key: "green", text: "menu" }]
             }
         }
 

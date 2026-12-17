@@ -128,7 +128,7 @@ FocusScope {
                 width: 190
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap   // long names go to the next line, never "…"
-                text: modelData.title + (modelData.protected ? "  •  code" : "")
+                text: modelData.title
                 color: current ? "white" : "#b4b4bc"
                 font.pixelSize: 24
             }

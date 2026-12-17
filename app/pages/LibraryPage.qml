@@ -193,9 +193,6 @@ FocusScope {
         if ((k === Qt.Key_Menu || k === Qt.Key_M) && grid.activeFocus && grid.currentIndex >= 0) {
             event.accepted = true;
             itemMenu.open(items.get(grid.currentIndex));
-        } else if ((k === Qt.Key_Info || k === Qt.Key_Slash) && (grid.activeFocus || bar.activeFocus)) {
-            event.accepted = true;
-            stack.push("pages/SearchPage.qml");
         }
     }
 
@@ -222,10 +219,10 @@ FocusScope {
             color: "#101014"
         }
 
-        Keys.onLeftPressed: sel = 0
-        Keys.onRightPressed: sel = 1
+        Keys.onLeftPressed: sel = Math.max(0, sel - 1)
+        Keys.onRightPressed: sel = Math.min(2, sel + 1)
         Keys.onDownPressed: if (items.count) grid.forceActiveFocus()
-        Keys.onReturnPressed: page.openPopup(sel === 0 ? "sort" : "filter")
+        Keys.onReturnPressed: sel === 2 ? stack.push("pages/SearchPage.qml") : page.openPopup(sel === 0 ? "sort" : "filter")
 
         Text {
             anchors { left: parent.left; right: buttons.left; rightMargin: 20; verticalCenter: parent.verticalCenter }
@@ -240,19 +237,26 @@ FocusScope {
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
             spacing: 16
             Repeater {
-                model: 2
+                model: 3   // Trier, Filtrer, loupe (search)
                 Rectangle {
                     property bool hot: bar.activeFocus && bar.sel === index
-                    width: label.width + 40
+                    width: index === 2 ? 64 : label.width + 40
                     height: 52
                     radius: 6
                     color: hot ? "#E5A00D" : "#3A3A40"
                     Text {
                         id: label
                         anchors.centerIn: parent
-                        text: index === 0 ? "Trier : " + page.sortLabel() : "Filtrer : " + page.filter.label
+                        text: index === 0 ? "Trier : " + page.sortLabel() : index === 1 ? "Filtrer : " + page.filter.label : ""
                         color: parent.hot ? "black" : "white"
                         font.pixelSize: 22
+                    }
+                    Image {
+                        visible: index === 2
+                        anchors.centerIn: parent
+                        width: 28; height: 28
+                        smooth: true
+                        source: parent.hot ? "../images/search-dark.png" : "../images/search.png"
                     }
                 }
             }

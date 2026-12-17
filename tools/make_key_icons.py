@@ -70,6 +70,8 @@ ICONS = {
                       tri((1, 13.5), (6, 9.5), (6, 17.5))]),
     # ✓ for the watched badge on posters
     "check": (16, 16, [seg(3, 8.5, 6.5, 12, 2.6), seg(6.5, 12, 13, 4, 2.6)]),
+    # magnifier for the search buttons (Home tile, Library bar); a black copy for focused (yellow) buttons
+    "search": (40, 40, [arc(16.5, 16.5, 10.5, 4, 0, 360), seg(24, 24, 36, 36, 5)]),
 }
 
 if __name__ == "__main__":
@@ -77,8 +79,10 @@ if __name__ == "__main__":
     for name, (w, h, shapes) in ICONS.items():
         alpha = render(w, h, shapes)
         assert any(alpha), name  # self-check: every glyph draws something
-        out = OUT / (name + ".png" if name == "check" else f"key-{name}.png")
+        out = OUT / (name + ".png" if name in ("check", "search") else f"key-{name}.png")
         png(out, w, h, alpha)
+        if name == "search":
+            png(OUT / "search-dark.png", w, h, alpha, (0, 0, 0))
         print("wrote", out)
     # Avatar mask: page colour (#101014, main.qml backdrop) around a transparent disc, laid over square
     # profile pictures so they look round without a shader effect.
