@@ -2,7 +2,7 @@ import QtQuick 2.7
 import "festive.js" as Season
 
 // Christmas garland along the top edge: two pre-rendered bitmaps (tools/make_festive.qml), swapped every second so
-// some bulbs twinkle. No animation: one slow Timer, running only while the garland is shown, on screen
+// a few stars catch the light. No animation: one slow Timer, running only while the garland is shown, on screen
 // (twinkle) and the app active. Active from Dec 15 to Jan 1 (box date) or after the 2512 easter egg (toggle());
 // nothing is created or loaded when off.
 // Drop-in: Festive { width: parent.width }

@@ -733,16 +733,17 @@ FocusScope {
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
         height: 296
         color: "#1A1A20"
-        Row {
+        Item {
             id: epBtns
             x: 40
             y: 20
+            width: parent.width - 80
             height: 44
-            spacing: 16
             Repeater {
                 model: page.epButtons
                 Rectangle {
                     readonly property bool sel: page.epRow === 0 && index === page.epBtn
+                    x: modelData.idx > page.epCur ? epBtns.width - width : 0   // previous on the left, next on the right
                     width: btnText.width + 40
                     height: 44
                     radius: 6
@@ -758,7 +759,7 @@ FocusScope {
             }
         }
         KeyHint {
-            anchors { right: parent.right; rightMargin: 40; verticalCenter: epBtns.verticalCenter }
+            anchors { horizontalCenter: parent.horizontalCenter; verticalCenter: epBtns.verticalCenter }
             keys: [{ key: "ok", text: "lire" }, { key: "back", text: "fermer" }]
         }
         ListView {
