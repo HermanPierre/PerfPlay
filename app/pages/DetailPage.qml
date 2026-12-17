@@ -54,7 +54,10 @@ FocusScope {
     function tech() {
         var m = (item.Media || [])[0] || {}, r = String(m.videoResolution || "");
         var ch = { 1: "mono", 2: "stéréo", 6: "5.1", 8: "7.1" }[m.audioChannels] || m.audioChannels || "";
-        return [/^\d+$/.test(r) ? r + "p" : r.toUpperCase(), String(m.videoCodec || "").toUpperCase(),
+        var bytes = Number(((m.Part || [])[0] || {}).size) || 0;
+        var size = bytes >= 1073741824 ? (bytes / 1073741824).toFixed(1).replace(".", ",") + " Go"
+            : bytes ? Math.round(bytes / 1048576) + " Mo" : "";
+        return [/^\d+$/.test(r) ? r + "p" : r.toUpperCase(), size, String(m.videoCodec || "").toUpperCase(),
                 (String(m.audioCodec || "").toUpperCase() + " " + ch).trim()].filter(Boolean).join(" · ");
     }
     function streams(type) {
