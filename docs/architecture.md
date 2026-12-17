@@ -250,3 +250,10 @@ Facts from the first run on the Freebox Player (2026-12-17, firmware with Qt 5.1
   subtitles burned in). Show the text "Changement de piste…" until playing again. Failure → error text,
   previous choice restored server-side.
 - The panel never stays open on its own: OK applies and closes it.
+
+### Libraries first (profiles owns HomePage, library owns LibraryPage)
+The user could not find the libraries: the "Bibliothèques" row ends up at the bottom of Home.
+- HomePage: the "Bibliothèques" row is the **first** row (above "Reprendre"), and gets the initial focus. One tile
+  per movie or show library (other types hidden), tile = library title big + "Films" / "Séries". OK opens LibraryPage.
+- LibraryPage: the full content of the library in a grid (movies → DetailPage, shows → ShowPage), header
+  "TITLE — N éléments", with the sort/filter bar of v1.1. Paging, instant scroll, no animation.
