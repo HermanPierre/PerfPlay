@@ -29,8 +29,9 @@ FocusScope {
 
     function load() {
         if (!item.ratingKey) message = "Chargement…";
+        var self = page;   // after destruction, context lookups (alive, page) throw ReferenceError
         Plex.metadata(ratingKey, function (err, m) {
-            if (!alive) return;
+            if (!self.alive) return;
             if (err || !m) return fail(err || "vide", load);
             item = m;
             message = "";
@@ -98,8 +99,9 @@ FocusScope {
         var audio = kind === "audio" ? sid : a ? String(a.id) : "";
         var sub = kind === "subs" ? sid : s ? String(s.id) : "0";
         closePicker();
+        var self = page;
         Plex.selectStreams(part.id, audio, sub, function (err) {
-            if (!alive) return;
+            if (!self.alive) return;
             if (err) return fail(err, function () { choose(kind, sid); });
             // Mirror the server-side choice locally so Plex.canDirectPlay(item) sees it.
             (part.Stream || []).forEach(function (st) {
@@ -175,6 +177,7 @@ FocusScope {
             width: 560; height: count * 60
             spacing: 8
             interactive: false
+            keyNavigationEnabled: true   // defaults to interactive: Up/Down would not move between buttons
             model: ListModel { id: buttonModel }
             delegate: rowDelegate
         }
