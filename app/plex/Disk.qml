@@ -38,9 +38,9 @@ QtObject {
                 ret = ret || {};
                 console.log("Disk: asked", perms, "granted:", JSON.stringify(ret.permissions || {}));
                 step = "session";
-                // Debug transactions print each Freebox OS exchange (status + JSON error_code) in the box logs:
-                // the SDK otherwise reduces every refusal to "Forbidden".
-                authz = new FreeboxOSAuth.Client({ app_token: ret.id, http_transaction_factory: Http.Transaction.debug_factory });
+                // To debug, add http_transaction_factory: Http.Transaction.debug_factory: it logs every exchange with the
+                // JSON error_code (the SDK otherwise reduces any refusal to "Forbidden") but also the session token.
+                authz = new FreeboxOSAuth.Client({ app_token: ret.id });
                 var c = new FreeboxOS.Client({ base_url: "http://mafreebox.freebox.fr/api/v4", suffix: "",
                                                http_transaction_factory: authz.http_transaction_factory });
                 c.add("downloads", { suffix: "/" });   // GET /downloads needs the slash (404 without); sub-resources keep theirs
@@ -135,8 +135,7 @@ QtObject {
         });
     }
 
-    // cb(err, [urls]) for the video in a title folder: a 6 h share link (MediaPlayer cannot send the Freebox auth
-    // header), the public URL first, then the same path on the Freebox LAN address (works without internet?).
+    // cb(err, [urls]) for the video in a title folder: a 6 h share link (MediaPlayer cannot send the Freebox auth header).
     function urls(dirPath, cb) {
         ensure(function (err) {
             if (err) return cb(err, []);
@@ -146,14 +145,13 @@ QtObject {
                 if (!v) return new Rest.Failure("file", "Fichier pas encore téléchargé");
                 return client.share_link.create({ path: v.path, expire: Math.floor(Date.now() / 1000) + 6 * 3600 });
             }).then(function (s) {
+                // LAN addresses first (they work without internet), the public URL last (seen working on the box).
                 var out = [], lan = "http://mafreebox.freebox.fr";
-                if (s.fullurl) {
-                    out.push(s.fullurl);
-                    var m = String(s.fullurl).match(/^https?:\/\/[^\/]+(\/.*)$/);
-                    if (m) out.push(lan + m[1]);
-                }
+                var m = String(s.fullurl || "").match(/^https?:\/\/[^\/]+(\/.*)$/);
+                if (m) out.push(lan + m[1]);
                 out.push(lan + "/share/" + s.token + "/" + encodeURIComponent(s.name || ""));
                 out.push(lan + "/api/v4/share/" + s.token + "/");
+                if (s.fullurl) out.push(s.fullurl);
                 console.log("Disk: share link candidates", out.length);
                 cb(null, out);
             }, function (e) { fail(function (m) { cb(m, []); })(e); });
