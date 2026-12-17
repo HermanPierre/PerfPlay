@@ -29,27 +29,36 @@ QtObject {
             w.forEach(function (f) { f(err); });
         };
         if (typeof Shell === "undefined") return done("Disque Freebox indisponible ici");
-        // The Player asks the user once to allow PerfPlay on the Freebox Server.
+        // The Player asks the user to allow PerfPlay on the Freebox Server. Seen on the box: "explorer, downloader"
+        // (doc format, with a space) only granted explorer, so no space, then downloader alone if still missing.
         var authz = null, step = "autorisation";
-        Shell.request("gw_authz_query", { permissions: "explorer, downloader" }).then(function (ret) {
-            ret = ret || {};
-            console.log("Disk: authz answer fields:", Object.keys(ret).join(","), "app_id:", ret.app_id || ret.appId || "-");
-            step = "session";
-            // Debug transactions print each Freebox OS exchange (status + JSON error_code) in the box logs:
-            // the SDK otherwise reduces every refusal to "Forbidden".
-            authz = new FreeboxOSAuth.Client({ app_token: ret.id, app_id: ret.app_id || ret.appId || undefined,
-                                               http_transaction_factory: Http.Transaction.debug_factory });
-            var c = new FreeboxOS.Client({ base_url: "http://mafreebox.freebox.fr/api/v4", suffix: "",
-                                           http_transaction_factory: authz.http_transaction_factory });
-            c.add("downloads");
-            c.downloads.add("config", { suffix: "/" });
-            c.downloads.add("add", { "content-type": "application/x-www-form-urlencoded" });   // last: replaces .add (rest.js)
-            c.add("fs");
-            c.fs.add("ls");
-            c.fs.add("mkdir", { suffix: "/" });
-            c.add("share_link", { suffix: "/" });
-            client = c;
-            return c.downloads.config.read();
+        var connect = function (perms) {
+            step = "autorisation";
+            return Shell.request("gw_authz_query", { permissions: perms }).then(function (ret) {
+                ret = ret || {};
+                console.log("Disk: asked", perms, "granted:", JSON.stringify(ret.permissions || {}));
+                step = "session";
+                // Debug transactions print each Freebox OS exchange (status + JSON error_code) in the box logs:
+                // the SDK otherwise reduces every refusal to "Forbidden".
+                authz = new FreeboxOSAuth.Client({ app_token: ret.id, http_transaction_factory: Http.Transaction.debug_factory });
+                var c = new FreeboxOS.Client({ base_url: "http://mafreebox.freebox.fr/api/v4", suffix: "",
+                                               http_transaction_factory: authz.http_transaction_factory });
+                c.add("downloads");
+                c.downloads.add("config", { suffix: "/" });
+                c.downloads.add("add", { "content-type": "application/x-www-form-urlencoded" });   // last: replaces .add (rest.js)
+                c.add("fs");
+                c.fs.add("ls");
+                c.fs.add("mkdir", { suffix: "/" });
+                c.add("share_link", { suffix: "/" });
+                client = c;
+                return c.downloads.config.read();
+            });
+        };
+        var noDownloader = function () { return authz && authz.permissions && authz.permissions.downloader === false; };
+        connect("downloader,explorer").fail(function (e) {
+            if (!noDownloader()) return e;
+            console.log("Disk: downloader not granted, asking for it alone");
+            return connect("downloader");
         }).then(function (conf) {
             console.log("Disk: session permissions:", JSON.stringify(authz.permissions));
             step = "dossier";
@@ -60,6 +69,12 @@ QtObject {
         }, function (e) {
             console.log("Disk: failed at", step, "value:", e && e.value, "message:", e && e.message,
                         "permissions:", authz ? JSON.stringify(authz.permissions) : "-");
+            if (noDownloader())
+                return done("la Freebox n'a pas donné le droit « Téléchargements » à PerfPlay. Sur mafreebox.freebox.fr : "
+                            + "Paramètres de la Freebox > Gestion des accès > Applications > PerfPlay, coche « Téléchargements ».");
+            if (authz && authz.permissions && authz.permissions.explorer === false)
+                return done("la Freebox n'a pas donné le droit « Fichiers » à PerfPlay. Sur mafreebox.freebox.fr : "
+                            + "Paramètres de la Freebox > Gestion des accès > Applications > PerfPlay, coche « Fichiers ».");
             fail(function (m) { done(step + " : " + m); })(e);
         });
     }
