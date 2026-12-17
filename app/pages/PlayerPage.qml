@@ -21,6 +21,18 @@ FocusScope {
     property real seekTarget: -1    // user seek waiting for the 700 ms debounce
     property bool latched: false    // transcode: offset rule decided on the first progress
     property bool addOffset: false
+    property int maxKbps: 0         // chosen quality cap, 0 = original
+    property bool menuOpen: false
+    property int menuTab: 0         // 0 audio, 1 subtitles, 2 quality
+    property var menuModel: []
+    property string switchText: ""
+    property real holdStart: 0
+    property real lastKey: 0
+    property int lastKeyCode: 0
+    property int rev: 0             // bumped when item stream flags change (bindings do not see nested changes)
+    readonly property var qualities: [
+        { id: 0, label: "Originale" }, { id: 20000, label: "20 Mb/s · 1080p" }, { id: 12000, label: "12 Mb/s · 1080p" },
+        { id: 8000, label: "8 Mb/s · 1080p" }, { id: 4000, label: "4 Mb/s · 720p" }, { id: 2000, label: "2 Mb/s · 720p" }]
 
     readonly property bool transcode: p !== null && p.protocol !== "direct"
     readonly property bool buffering: player.status === MediaPlayer.Loading
@@ -37,6 +49,7 @@ FocusScope {
         : player.playbackState !== MediaPlayer.PlayingState ? ""
         : buffering ? "buffering" : "playing"
     readonly property bool burn: {
+        rev;
         var part = ((((item && item.Media) || [])[0] || {}).Part || [])[0] || {};
         return (part.Stream || []).some(function (s) { return s.streamType == 3 && s.selected; });
     }
@@ -46,7 +59,9 @@ FocusScope {
             return;
         if (transcode)
             Plex.stopTranscode(p.session);
-        var r = Plex.playback(item, protocol ? { offsetMs: ms, protocol: protocol } : { offsetMs: ms });
+        // HLS fails on the real box (measured), so transcodes start with progressive http
+        var r = Plex.playback(item, { offsetMs: ms, maxVideoBitrate: maxKbps,
+            protocol: protocol || (!maxKbps && Plex.canDirectPlay(item) ? "direct" : "http") });
         p = r && r.url ? r : null;
         if (!p) {
             resumeMs = ms;
@@ -77,19 +92,87 @@ FocusScope {
         failed = true;
     }
 
-    // direct -> hls -> http -> error; always forward, so each step runs at most once per chain.
+    // direct -> http -> hls -> error; always forward, so each step runs at most once per chain.
     function fallback() {
         if (!alive || !p || failed)
             return;
-        var order = ["direct", "hls", "http"];
-        var i = order.indexOf(p.protocol);
-        if (p.protocol === "hls")
+        var order = ["direct", "http", "hls"], from = p.protocol, i = order.indexOf(from);
+        if (from === "hls")
             Plex.markHlsBroken();
         if (i < 0 || i === order.length - 1)
             return fail();
+        switchText = "Changement de mode de lecture…";
         switching = true;
-        // Plex.js may answer "http" for "hls" once hls is known broken; p.protocol is the truth.
         start(posMs, order[i + 1]);
+        // Plex.js answers http for hls once hls is known broken: same mode again = nothing left to try
+        if (p && p.protocol === from)
+            fail();
+    }
+
+    function part() {
+        return ((((item && item.Media) || [])[0] || {}).Part || [])[0] || {};
+    }
+
+    function buildMenu() {
+        var list, cur = 0;
+        if (menuTab === 2) {
+            list = qualities.map(function (q) { return { id: q.id, label: q.label }; });
+            cur = maxKbps;
+        } else {
+            var type = menuTab === 0 ? 2 : 3;
+            var st = (part().Stream || []).filter(function (s) { return s.streamType == type; });
+            var sel = st.filter(function (s) { return s.selected; })[0] || (type === 2 ? st[0] : null);
+            list = st.map(function (s) {
+                return { id: s.id, label: s.extendedDisplayTitle || s.displayTitle || s.language || ("Piste " + s.id) };
+            });
+            if (type === 3)
+                list.unshift({ id: 0, label: "Aucun" });
+            cur = sel ? sel.id : 0;
+        }
+        var idx = 0;
+        for (var i = 0; i < list.length; ++i)
+            if (list[i].id == cur) {
+                list[i].current = true;
+                idx = i;
+            }
+        menuModel = list;
+        menuList.currentIndex = idx;
+    }
+
+    function openMenu() {
+        menuTab = 0;
+        buildMenu();
+        menuOpen = true;
+    }
+
+    // Audio/subtitles: the server applies the choice (the box cannot switch tracks), then playback restarts here.
+    function applyChoice(i) {
+        var e = menuModel[i], tab = menuTab, at = posMs;
+        menuOpen = false;
+        if (!e || e.current || !p)
+            return;
+        switchText = "Changement de piste…";
+        switching = true;
+        if (tab === 2) {
+            maxKbps = e.id;
+            return start(at);
+        }
+        var type = tab === 0 ? 2 : 3, pt = part();
+        Plex.selectStreams(pt.id, type === 2 ? e.id : undefined, type === 3 ? e.id : undefined, function (err) {
+            if (!alive)
+                return;
+            if (err) {
+                console.log("selectStreams:", err);
+                switchText = "Impossible de changer de piste.";
+                return noticeTimer.restart();
+            }
+            (pt.Stream || []).forEach(function (s) {
+                if (s.streamType == type)
+                    s.selected = s.id == e.id;
+            });
+            rev++;
+            start(at);
+        });
     }
 
     function retry() {
@@ -125,6 +208,21 @@ FocusScope {
         showOsd();
     }
 
+    // Holding Left/Right speeds up: 10 s for a press, then a speed that grows with the hold time.
+    // A press within 300 ms of the same key counts as held too (remotes that send no auto-repeat flag).
+    function holdStep(k, autoRepeat) {
+        var now = Date.now(), held = autoRepeat || (k === lastKeyCode && now - lastKey < 300);
+        var dt = Math.min(now - lastKey, 500);
+        lastKeyCode = k;
+        lastKey = now;
+        if (!held) {
+            holdStart = now;
+            return 10000;
+        }
+        var t = now - holdStart;
+        return (t < 1000 ? 30 : t < 2000 ? 90 : t < 3000 ? 240 : t < 5000 ? 600 : 1200) * dt;   // x real time
+    }
+
     function commitSeek() {
         if (!alive || !p || seekTarget < 0)
             return;
@@ -158,6 +256,7 @@ FocusScope {
     }
 
     onPlexStateChanged: report()
+    onMenuTabChanged: buildMenu()
     Component.onCompleted: {
         showOsd();
         start(offsetMs);
@@ -170,15 +269,30 @@ FocusScope {
     Keys.onPressed: {
         var k = event.key;
         event.accepted = true;
+        if (menuOpen) {
+            if (k === Qt.Key_Back || k === Qt.Key_Escape || k === Qt.Key_Backspace || k === Qt.Key_Menu || k === Qt.Key_Info || k === Qt.Key_T)
+                menuOpen = false;
+            else if (k === Qt.Key_Left)
+                menuTab = (menuTab + 2) % 3;
+            else if (k === Qt.Key_Right)
+                menuTab = (menuTab + 1) % 3;
+            else if (k === Qt.Key_Up)
+                menuList.decrementCurrentIndex();
+            else if (k === Qt.Key_Down)
+                menuList.incrementCurrentIndex();
+            else if (k === Qt.Key_Return || k === Qt.Key_Enter)
+                applyChoice(menuList.currentIndex);
+            return;
+        }
         if (k === Qt.Key_Back || k === Qt.Key_Escape || k === Qt.Key_Backspace || k === Qt.Key_MediaStop)
             quit();
         else if (failed) {
             if (k === Qt.Key_Return || k === Qt.Key_Enter)
                 retry();
-        } else if (k === Qt.Key_Left)
-            seekBy(-10000);
-        else if (k === Qt.Key_Right)
-            seekBy(10000);
+        } else if (k === Qt.Key_Menu || k === Qt.Key_Info || k === Qt.Key_T)
+            openMenu();
+        else if (k === Qt.Key_Left || k === Qt.Key_Right)
+            seekBy((k === Qt.Key_Right ? 1 : -1) * holdStep(k, event.isAutoRepeat));
         else if (k === Qt.Key_Up || k === Qt.Key_AudioForward || k === Qt.Key_Forward || k === Qt.Key_MediaNext)
             seekBy(60000);
         else if (k === Qt.Key_Down || k === Qt.Key_AudioRewind || k === Qt.Key_MediaPrevious)
@@ -197,7 +311,12 @@ FocusScope {
 
     MediaPlayer {
         id: player
-        onError: page.fallback()
+        onError: {
+            console.log("Player error:", error, errorString, page.p ? page.p.protocol : "");
+            // one failure can post several errors: the late ones must not count against the next mode
+            if (!errorTimer.running)
+                errorTimer.start();
+        }
         onStatusChanged: {
             if (!page.alive)
                 return;
@@ -251,6 +370,16 @@ FocusScope {
         onTriggered: if (page.alive && page.p) Plex.pingTranscode(page.p.session)
     }
     Timer {
+        id: errorTimer
+        interval: 400
+        onTriggered: page.fallback()
+    }
+    Timer {
+        id: noticeTimer
+        interval: 3000
+        onTriggered: page.switching = false
+    }
+    Timer {
         id: seekTimer
         interval: 700
         onTriggered: page.commitSeek()
@@ -272,7 +401,7 @@ FocusScope {
             anchors.centerIn: parent
             color: "white"
             font.pixelSize: 26
-            text: page.switching ? "Changement de mode de lecture…" : "Chargement…"
+            text: page.switching ? page.switchText : "Chargement…"
         }
     }
 
@@ -341,6 +470,61 @@ FocusScope {
                 font.pixelSize: 26
                 text: "OK = réessayer, Retour = quitter"
             }
+        }
+    }
+
+    Rectangle {
+        visible: page.menuOpen
+        anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+        width: 460
+        color: "#1A1A20"
+        Row {
+            id: tabs
+            anchors { left: parent.left; top: parent.top; margins: 28 }
+            spacing: 28
+            Repeater {
+                model: ["Audio", "Sous-titres", "Qualité"]
+                Text {
+                    text: modelData
+                    font.pixelSize: 26
+                    font.bold: index === page.menuTab
+                    color: index === page.menuTab ? "#E5A00D" : "#B0B0B8"
+                }
+            }
+        }
+        ListView {
+            id: menuList
+            anchors { left: parent.left; right: parent.right; top: tabs.bottom; bottom: menuHint.top; margins: 28 }
+            model: page.menuModel
+            interactive: false
+            clip: true
+            highlightMoveDuration: 0
+            highlightResizeDuration: 0
+            onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+            delegate: Rectangle {
+                id: row
+                width: menuList.width
+                height: 56
+                color: row.ListView.isCurrentItem ? "#E5A00D" : "#1A1A20"
+                Text {
+                    x: 16
+                    width: parent.width - 32
+                    anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideRight
+                    font.pixelSize: 24
+                    font.bold: modelData.current === true
+                    color: row.ListView.isCurrentItem ? "black" : modelData.current === true ? "#E5A00D" : "white"
+                    text: modelData.label
+                }
+            }
+        }
+        Text {
+            id: menuHint
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 28 }
+            wrapMode: Text.Wrap
+            font.pixelSize: 22
+            color: "#B0B0B8"
+            text: "Gauche/Droite : onglet · OK : choisir · Retour : fermer"
         }
     }
 }

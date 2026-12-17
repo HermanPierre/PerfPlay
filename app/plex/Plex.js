@@ -325,7 +325,8 @@ function profileExtra(protocol) {
 
 function playback(item, opts) {
     opts = opts || {};
-    var direct = canDirectPlay(item), p = firstPart(item);
+    var cap = opts.maxVideoBitrate || 0;   // kb/s quality cap chosen in the player, 0 = original
+    var direct = !cap && canDirectPlay(item), p = firstPart(item);
     var protocol = opts.protocol || (direct ? "direct" : "hls");
     if (protocol === "direct" && !direct) protocol = "hls";
     if (protocol === "hls" && hlsBroken) protocol = "http";
@@ -336,9 +337,9 @@ function playback(item, opts) {
     var params = {
         path: "/library/metadata/" + item.ratingKey, mediaIndex: 0, partIndex: 0,
         protocol: protocol === "hls" ? "hls" : "http",
-        directPlay: isDirect ? 1 : 0, hasMDE: isDirect ? 1 : undefined, directStream: 1, directStreamAudio: 1,
-        fastSeek: 1, copyts: 1, videoResolution: relay ? "1280x720" : "1920x1080", videoQuality: 100,
-        maxVideoBitrate: relay ? 2000 : undefined, location: relay ? "wan" : "lan",
+        directPlay: isDirect ? 1 : 0, hasMDE: isDirect ? 1 : undefined, directStream: cap ? 0 : 1, directStreamAudio: 1,
+        fastSeek: 1, copyts: 1, videoResolution: relay || (cap && cap < 8000) ? "1280x720" : "1920x1080", videoQuality: 100,
+        maxVideoBitrate: relay ? Math.min(cap || 2000, 2000) : cap || undefined, location: relay ? "wan" : "lan",
         subtitles: selectedStream(p, 3) ? "burn" : "none", subtitleSize: 100, audioBoost: 100,
         offset: Math.floor(res.offsetMs / 1000), mediaBufferSize: 102400, autoAdjustQuality: 0,
         session: res.session, "X-Plex-Session-Identifier": res.session,
