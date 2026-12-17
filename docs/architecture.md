@@ -221,3 +221,32 @@ The user's top priority is fluidity on the 2010 Atom box. Zero animation anywher
 - Opaque colours (no translucent overlays stacked on posters), no `opacity` < 1 on large items except the Detail backdrop dim.
 - Delegates: one Image + at most two Text, no nested Loaders/Repeaters, no bindings calling functions.
 - Network: never block the UI; show cached content first, then refresh.
+
+## v1.2 additions (wave 2): audio/subtitle switch during playback + facts measured on the real box
+
+Facts from the first run on the Freebox Player (2026-12-17, firmware with Qt 5.15):
+- The app window is **1227×685**, not 1280×720 (overscan safe area). Every layout uses `parent.width/height`
+  or anchors, never a hard-coded 1280/720. Check that nothing is cut on the right or bottom at 1227×685.
+- HLS (`start.m3u8`) fails within ~150 ms on the box, then the http fallback plays fine. PlayerPage logs
+  `MediaPlayer.errorString` + `error` on every failure (we need the reason), and since Plex.js remembers the hls
+  failure, later starts go to http directly.
+- Login with a real plex.tv account, Home on a real server, Detail, playback and transcode seek all work.
+
+### Owners (wave 2, replaces the perf row above)
+| File | Owner |
+| --- | --- |
+| `app/components/Poster.qml`, `app/pages/ShowPage.qml`, `app/pages/DetailPage.qml` | perf |
+| `app/pages/PlayerPage.qml` | player |
+
+### In-player track menu (player)
+- Green (`Key_Menu`), yellow (`Key_Info`) or keyboard `T` opens a "Pistes" panel on the right (opaque `#1A1A20`,
+  no animation), playback keeps running behind it. Two lists: "Audio" (every streamType 2 of the current part)
+  and "Sous-titres" ("Aucun" + every streamType 3). Current choice marked "✓". Left/Right switches list,
+  Up/Down moves, OK applies, Back closes the panel only (accept the key).
+- Track label: language (`displayTitle` or `languageTag`), codec and channels for audio, "forcé" when `forced`.
+- Applying: `Plex.selectStreams(part.id, audioID, subtitleID)` → restart playback at the current absolute
+  position through the same restart path as a transcode seek (stopTranscode old session, new `playback()`).
+  `canDirectPlay` decides direct vs transcode (a subtitle or a non-first audio track forces a transcode,
+  subtitles burned in). Show the text "Changement de piste…" until playing again. Failure → error text,
+  previous choice restored server-side.
+- The panel never stays open on its own: OK applies and closes it.
