@@ -14,6 +14,9 @@ FocusScope {
 
     property bool alive: true
     property var p: null            // current Plex.playback() result, null when no session
+    property var localUrls: []      // offline copy on the Freebox disk (DownloadsPage): no Plex session, URLs tried in order
+    property int localAt: 0
+    readonly property bool local: localUrls.length > 0
     property bool failed: false
     property bool switching: false
     property real resumeMs: 0       // absolute position kept when the session ends (error screen, retry)
@@ -90,8 +93,10 @@ FocusScope {
         if (transcode)
             Plex.stopTranscode(p.session);
         // HLS fails on the real box (measured), so transcodes start with progressive http
-        var r = Plex.playback(item, { offsetMs: ms, maxVideoBitrate: maxKbps,
-            protocol: protocol || (!maxKbps && Plex.canDirectPlay(item) ? "direct" : "http") });
+        var r = local ? { url: localUrls[localAt], protocol: "direct", offsetMs: ms, session: "" }
+            : Plex.playback(item, { offsetMs: ms, maxVideoBitrate: maxKbps,
+                protocol: protocol || (!maxKbps && Plex.canDirectPlay(item) ? "direct" : "http") });
+        if (local) console.log("Player: local candidate", localAt);
         p = r && r.url ? r : null;
         if (!p) {
             resumeMs = ms;
@@ -109,7 +114,7 @@ FocusScope {
         if (!p)
             return;
         resumeMs = posMs;
-        Plex.timeline(item, "stopped", Math.round(resumeMs), p.session);
+        if (!local) Plex.timeline(item, "stopped", Math.round(resumeMs), p.session);
         if (transcode)
             Plex.stopTranscode(p.session);
         p = null;
@@ -126,6 +131,14 @@ FocusScope {
     function fallback() {
         if (!alive || !p || failed)
             return;
+        if (local) {   // next Freebox share address (LAN ones first, public last), then the error screen
+            if (localAt + 1 >= localUrls.length) {
+                localAt = 0;
+                return fail();
+            }
+            localAt++;
+            return start(posMs);
+        }
         var order = ["direct", "http", "hls"], from = p.protocol, i = order.indexOf(from);
         if (from === "hls")
             Plex.markHlsBroken();
@@ -170,6 +183,7 @@ FocusScope {
     }
 
     function openMenu() {
+        if (local) return;   // tracks and quality are chosen by the Plex server: nothing to switch on a local file
         epOpen = false;
         menuTab = 0;
         buildMenu();
@@ -220,7 +234,7 @@ FocusScope {
     }
 
     function report() {
-        if (alive && p && plexState)
+        if (alive && p && plexState && !local)
             Plex.timeline(item, plexState, Math.round(posMs), p.session);
     }
 
@@ -650,7 +664,7 @@ FocusScope {
             anchors { right: parent.right; top: parent.top; margins: 40; topMargin: 28 }
             color: "#E5A00D"
             font.pixelSize: 24
-            text: !page.p ? "" : !page.transcode ? "Direct" : page.burn ? "Sous-titres incrustés" : "Transcodage"
+            text: !page.p ? "" : page.local ? "Disque Freebox" : !page.transcode ? "Direct" : page.burn ? "Sous-titres incrustés" : "Transcodage"
         }
         Rectangle {
             id: bar
@@ -673,6 +687,7 @@ FocusScope {
                 + (player.playbackState === MediaPlayer.PausedState ? "   Pause" : "")
         }
         KeyHint {
+            visible: !page.local
             anchors { right: parent.right; top: bar.bottom; rightMargin: 40; topMargin: 16 }
             keys: [{ key: "green", text: "audio, sous-titres, qualité" }]
         }

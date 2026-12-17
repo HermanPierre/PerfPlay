@@ -38,7 +38,7 @@ FocusScope {
             if (!self.alive) return;
             if (err) { self.message = "Erreur : " + err; return; }
             self.message = "";
-            self.stack.push("pages/LocalPlayerPage.qml", { urls: urls, title: x.name });
+            self.stack.push("pages/PlayerPage.qml", { item: { title: x.name, type: "local" }, localUrls: urls });
         });
     }
 
