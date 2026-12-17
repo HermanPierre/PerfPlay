@@ -30,8 +30,15 @@ QtObject {
         };
         if (typeof Shell === "undefined") return done("Disque Freebox indisponible ici");
         // The Player asks the user once to allow PerfPlay on the Freebox Server.
+        var authz = null, step = "autorisation";
         Shell.request("gw_authz_query", { permissions: "explorer, downloader" }).then(function (ret) {
-            var authz = new FreeboxOSAuth.Client({ app_token: ret.id });
+            ret = ret || {};
+            console.log("Disk: authz answer fields:", Object.keys(ret).join(","), "app_id:", ret.app_id || ret.appId || "-");
+            step = "session";
+            // Debug transactions print each Freebox OS exchange (status + JSON error_code) in the box logs:
+            // the SDK otherwise reduces every refusal to "Forbidden".
+            authz = new FreeboxOSAuth.Client({ app_token: ret.id, app_id: ret.app_id || ret.appId || undefined,
+                                               http_transaction_factory: Http.Transaction.debug_factory });
             var c = new FreeboxOS.Client({ base_url: "http://mafreebox.freebox.fr/api/v4", suffix: "",
                                            http_transaction_factory: authz.http_transaction_factory });
             c.add("downloads");
@@ -44,11 +51,17 @@ QtObject {
             client = c;
             return c.downloads.config.read();
         }).then(function (conf) {
+            console.log("Disk: session permissions:", JSON.stringify(authz.permissions));
+            step = "dossier";
             return folder(conf.download_dir, "PerfPlay");
         }).then(function (path) {
             root = path;
             done(null);
-        }, fail(done));
+        }, function (e) {
+            console.log("Disk: failed at", step, "value:", e && e.value, "message:", e && e.message,
+                        "permissions:", authz ? JSON.stringify(authz.permissions) : "-");
+            fail(function (m) { done(step + " : " + m); })(e);
+        });
     }
 
     // Base64 path of parent/name, created if missing (mkdir fails with destination_conflict when it exists).
