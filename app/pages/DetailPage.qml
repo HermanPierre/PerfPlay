@@ -1,0 +1,239 @@
+import QtQuick 2.7
+import "../plex/Plex.js" as Plex
+
+// Movie/episode detail. Audio/subtitle choice is stored server-side (selectStreams): the box cannot switch tracks.
+FocusScope {
+    id: page
+    property var stack
+    property string ratingKey
+    property bool alive: true
+    property var item: ({})
+    // shortcut: always Media[0] (no version picker in v1), add one if multi-version libraries matter.
+    readonly property var part: (((item.Media || [])[0] || {}).Part || [])[0] || {}
+    property string message: ""
+    property var retry: null
+    property string picker: ""      // "", "audio" or "subs"
+    property bool burn: false
+
+    anchors.fill: parent
+    Component.onCompleted: load()
+    Component.onDestruction: alive = false
+
+    // Back from PlayerPage: viewOffset changed.
+    function activated() { load(); }
+
+    function fail(err, again) {
+        message = "Erreur (" + err + "). OK = réessayer";
+        retry = again;
+    }
+
+    function load() {
+        if (!item.ratingKey) message = "Chargement…";
+        Plex.metadata(ratingKey, function (err, m) {
+            if (!alive) return;
+            if (err || !m) return fail(err || "vide", load);
+            item = m;
+            message = "";
+            retry = null;
+            refresh();
+            buttons.currentIndex = 0;
+            buttons.forceActiveFocus();
+        });
+    }
+
+    function two(n) { n = parseInt(n) || 0; return (n < 10 ? "0" : "") + n; }
+    function clock(ms) {
+        var t = Math.floor(ms / 1000);
+        return Math.floor(t / 3600) + ":" + two(Math.floor(t / 60) % 60) + ":" + two(t % 60);
+    }
+    function minutes(ms) {
+        var m = Math.round((parseInt(ms) || 0) / 60000);
+        return !m ? "" : m < 60 ? m + " min" : Math.floor(m / 60) + " h " + two(m % 60);
+    }
+    function tech() {
+        var m = (item.Media || [])[0] || {}, r = String(m.videoResolution || "");
+        var ch = { 1: "mono", 2: "stéréo", 6: "5.1", 8: "7.1" }[m.audioChannels] || m.audioChannels || "";
+        return [/^\d+$/.test(r) ? r + "p" : r.toUpperCase(), String(m.videoCodec || "").toUpperCase(),
+                (String(m.audioCodec || "").toUpperCase() + " " + ch).trim()].filter(Boolean).join(" · ");
+    }
+    function streams(type) {
+        return (part.Stream || []).filter(function (s) { return s.streamType == type; });
+    }
+    function selected(type) {
+        return streams(type).filter(function (s) { return s.selected; })[0] || (type === 2 ? streams(2)[0] : null);
+    }
+    function trackName(s) { return s.displayTitle || s.language || s.codec || "?"; }
+
+    function refresh() {
+        var off = parseInt(item.viewOffset) || 0, a = selected(2), s = selected(3), i = buttons.currentIndex;
+        buttonModel.clear();
+        if (off) buttonModel.append({ act: "resume", label: "Reprendre à " + clock(off) });
+        buttonModel.append({ act: "start", label: off ? "Lire depuis le début" : "Lire" });
+        if (a) buttonModel.append({ act: "audio", label: "Audio : " + trackName(a) });
+        if (streams(3).length) buttonModel.append({ act: "subs", label: "Sous-titres : " + (s ? trackName(s) : "Aucun") });
+        buttons.currentIndex = Math.min(Math.max(i, 0), buttonModel.count - 1);
+        burn = !!s;
+    }
+
+    function openPicker(kind) {
+        var list = streams(kind === "audio" ? 2 : 3), cur = 0;
+        pickModel.clear();
+        if (kind === "subs") pickModel.append({ sid: "0", label: "Aucun" });
+        for (var i = 0; i < list.length; ++i) {
+            if (list[i].selected) cur = pickModel.count;
+            pickModel.append({ sid: String(list[i].id), label: trackName(list[i]) });
+        }
+        picker = kind;
+        pickList.currentIndex = cur;
+        pickList.forceActiveFocus();
+    }
+
+    function closePicker() {
+        picker = "";
+        buttons.forceActiveFocus();
+    }
+
+    function choose(kind, sid) {
+        var a = selected(2), s = selected(3);
+        var audio = kind === "audio" ? sid : a ? String(a.id) : "";
+        var sub = kind === "subs" ? sid : s ? String(s.id) : "0";
+        closePicker();
+        Plex.selectStreams(part.id, audio, sub, function (err) {
+            if (!alive) return;
+            if (err) return fail(err, function () { choose(kind, sid); });
+            // Mirror the server-side choice locally so Plex.canDirectPlay(item) sees it.
+            (part.Stream || []).forEach(function (st) {
+                if (st.streamType == 2) st.selected = String(st.id) === audio;
+                if (st.streamType == 3) st.selected = String(st.id) === sub;
+            });
+            message = "";
+            retry = null;
+            refresh();
+        });
+    }
+
+    Keys.onReturnPressed: {
+        if (retry) {
+            var f = retry;
+            retry = null;
+            f();
+            return;
+        }
+        var act = buttons.currentIndex < 0 ? "" : buttonModel.get(buttons.currentIndex).act;
+        if (act === "audio" || act === "subs")
+            openPicker(act);
+        else if (act)
+            stack.push("pages/PlayerPage.qml", { item: item, offsetMs: act === "resume" ? parseInt(item.viewOffset) : 0 });
+    }
+
+    Image {
+        anchors.fill: parent
+        source: Plex.imageUrl(item.art || item.grandparentArt, 1280, 720)
+        sourceSize.width: 1280; sourceSize.height: 720
+        asynchronous: true; cache: true; fillMode: Image.PreserveAspectCrop
+    }
+    Rectangle { anchors.fill: parent; color: "#101014"; opacity: 0.8 }
+
+    Image {
+        x: 60; y: 50; width: 240; height: 360
+        source: Plex.imageUrl(item.grandparentThumb || item.thumb, 240, 360)
+        sourceSize.width: 240; sourceSize.height: 360
+        asynchronous: true; cache: true; fillMode: Image.PreserveAspectCrop
+    }
+
+    Column {
+        x: 340; y: 44; width: parent.width - x - 60
+        spacing: 10
+
+        Text {
+            width: parent.width
+            text: (item.type === "episode" ? item.grandparentTitle : item.title) || ""
+            color: "white"; font.pixelSize: 40; font.bold: true; elide: Text.ElideRight
+        }
+        Text {
+            visible: item.type === "episode"
+            width: parent.width
+            text: "S" + two(item.parentIndex) + "E" + two(item.index) + " · " + (item.title || "")
+            color: "white"; font.pixelSize: 28; elide: Text.ElideRight
+        }
+        Text {
+            text: [item.year, minutes(item.duration)].filter(Boolean).join(" · ")
+            color: "#B0B0B8"; font.pixelSize: 22
+        }
+        Text {
+            width: parent.width
+            text: item.summary || ""
+            color: "white"; font.pixelSize: 22
+            wrapMode: Text.WordWrap; maximumLineCount: 6; elide: Text.ElideRight
+        }
+        Text {
+            text: tech()
+            color: "#B0B0B8"; font.pixelSize: 22
+        }
+        ListView {
+            id: buttons
+            width: 560; height: count * 60
+            spacing: 8
+            interactive: false
+            model: ListModel { id: buttonModel }
+            delegate: rowDelegate
+        }
+        Text {
+            visible: burn
+            text: "Sous-titres incrustés par le serveur"
+            color: "#B0B0B8"; font.pixelSize: 22
+        }
+        Text {
+            visible: message !== ""
+            width: parent.width
+            text: message
+            color: "white"; font.pixelSize: 24; elide: Text.ElideRight
+        }
+    }
+
+    Component {
+        id: rowDelegate
+        Rectangle {
+            property bool hot: ListView.isCurrentItem && ListView.view.activeFocus
+            width: ListView.view.width; height: 52; radius: 6
+            color: hot ? "#E5A00D" : "#3A3A40"
+            Text {
+                x: 20; width: parent.width - 40; anchors.verticalCenter: parent.verticalCenter
+                text: label; font.pixelSize: 24; elide: Text.ElideRight
+                color: parent.hot ? "#101014" : "white"
+            }
+        }
+    }
+
+    Rectangle {
+        visible: picker !== ""
+        anchors.centerIn: parent
+        width: 640; height: Math.min(pickList.count * 60, 420) + 100; radius: 8
+        color: "#202026"; border.color: "#E5A00D"; border.width: 2
+        Text {
+            x: 30; y: 22
+            text: picker === "audio" ? "Audio" : "Sous-titres"
+            color: "white"; font.pixelSize: 30; font.bold: true
+        }
+        ListView {
+            id: pickList
+            x: 20; y: 80; width: parent.width - 40; height: parent.height - 100
+            spacing: 8
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            highlightMoveDuration: 150
+            model: ListModel { id: pickModel }
+            delegate: rowDelegate
+            // Back closes the popup only; accepting the key keeps PageStack from popping the page.
+            Keys.onPressed: {
+                if (event.key === Qt.Key_Return)
+                    choose(picker, pickModel.get(currentIndex).sid);
+                else if (event.key === Qt.Key_Back || event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace)
+                    closePicker();
+                else
+                    return;
+                event.accepted = true;
+            }
+        }
+    }
+}

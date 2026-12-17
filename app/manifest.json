@@ -1,0 +1,15 @@
+{
+    "name": "PerfPlex",
+    "identifier": "com.example.perfplex",
+    "description": "PerfPlex : lecteur Plex ultra fluide pour Freebox Player",
+    "capabilities": {
+        "net_lan": "required",
+        "net_wan": "required"
+    },
+    "entryPoints": {
+        "main": {
+            "file": "main.qml",
+            "default": true
+        }
+    }
+}

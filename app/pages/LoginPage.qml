@@ -1,0 +1,202 @@
+import QtQuick 2.7
+import "../plex/Plex.js" as Plex
+
+// PIN login (plex.tv/link), then server choice and connection.
+FocusScope {
+    id: page
+    property var stack
+    anchors.fill: parent
+
+    property bool alive: true
+    property int step: 0          // bumped by every request: answers of an older step are dropped
+    property string phase: "wait" // wait | pin | list | error
+    property string message: ""
+    property string hint: ""
+    property string code: ""
+    property var pinId
+    property real expiresAt: 0
+    property var servers: []
+    property var retry
+    property bool canPickOther: false
+
+    function guard(fn) {
+        var s = ++step;
+        return function (err, res) {
+            // page is null once destroyed
+            if (page && page.alive && s === page.step)
+                fn(err, res);
+        };
+    }
+
+    function wait(msg) {
+        phase = "wait";
+        message = msg;
+        hint = "";
+    }
+
+    function fail(msg, again, other) {
+        retry = again;
+        canPickOther = !!other;
+        message = msg;
+        hint = "OK = réessayer" + (other ? "   ·   Retour = autre serveur" : "")
+            + (Plex.state().userToken ? "   ·   Vert = changer de compte" : "");
+        phase = "error";
+    }
+
+    function newPin() {
+        poll.stop();
+        wait("Création du code…");
+        Plex.createPin(guard(function (err, pin) {
+            if (err)
+                return fail("Impossible de joindre plex.tv.\n" + err, newPin);
+            pinId = pin.id;
+            code = pin.code;
+            // shortcut: 300 s if Plex.js drops expiresIn; checkPin's 404 still renews the code
+            expiresAt = Date.now() + (pin.expiresIn || 300) * 1000;
+            phase = "pin";
+            hint = "";
+            poll.start();
+        }));
+    }
+
+    function findServers() {
+        wait("Recherche de vos serveurs…");
+        Plex.listServers(guard(function (err, list) {
+            if (err)
+                return fail("Impossible de récupérer vos serveurs.\n" + err, findServers);
+            servers = list || [];
+            if (!servers.length)
+                fail("Aucun serveur Plex n'est associé à ce compte.", findServers);
+            else if (servers.length === 1)
+                connectTo(0);
+            else
+                showList();
+        }));
+    }
+
+    function showList() {
+        phase = "list";
+        hint = "OK = se connecter";
+    }
+
+    function connectTo(i) {
+        var s = servers[i];
+        wait("Connexion à " + s.name + "…");
+        Plex.connect(s, guard(function (err) {
+            if (err)
+                fail("Connexion à " + s.name + " impossible.\n" + err, function () { connectTo(i); }, servers.length > 1);
+            else
+                stack.clear("pages/HomePage.qml");
+        }));
+    }
+
+    Timer {
+        id: poll
+        interval: 2000
+        onTriggered: {
+            if (Date.now() > expiresAt)
+                return newPin();
+            Plex.checkPin(pinId, guard(function (err, token) {
+                if (err && /404|410/.test(String(err)))
+                    newPin();
+                else if (err)
+                    fail("Impossible de vérifier le code.\n" + err, newPin);
+                else if (token)
+                    findServers();
+                else
+                    poll.start();
+            }));
+        }
+    }
+
+    Keys.onPressed: {
+        var k = event.key, ok = k === Qt.Key_Return || k === Qt.Key_Enter;
+        event.accepted = true;
+        if (phase === "list" && k === Qt.Key_Up)
+            list.decrementCurrentIndex();
+        else if (phase === "list" && k === Qt.Key_Down)
+            list.incrementCurrentIndex();
+        else if (phase === "list" && ok)
+            connectTo(list.currentIndex);
+        else if (phase === "error" && ok)
+            retry();
+        else if (phase === "error" && canPickOther && (k === Qt.Key_Back || k === Qt.Key_Escape || k === Qt.Key_Backspace))
+            showList();
+        else if (phase === "error" && k === Qt.Key_Menu && Plex.state().userToken) {
+            Plex.logout();
+            newPin();
+        } else
+            event.accepted = false;
+    }
+
+    Component.onCompleted: Plex.state().userToken ? findServers() : newPin()
+    Component.onDestruction: {
+        alive = false;
+        poll.stop();
+    }
+
+    Column {
+        anchors.centerIn: parent
+        width: 1160
+        spacing: 40
+
+        Text {
+            width: parent.width
+            text: phase === "pin" ? "Sur votre téléphone ou ordinateur, allez sur plex.tv/link et entrez ce code"
+                : phase === "list" ? "Choisissez votre serveur Plex" : message
+            color: "white"
+            font.pixelSize: 32
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
+        }
+
+        Text {
+            visible: phase === "pin"
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: code
+            color: "white"
+            font.pixelSize: 120
+            font.bold: true
+            font.letterSpacing: 24
+        }
+
+        ListView {
+            id: list
+            visible: phase === "list"
+            width: 600
+            height: Math.min(count, 5) * 80
+            anchors.horizontalCenter: parent.horizontalCenter
+            clip: true
+            spacing: 8
+            model: servers
+            boundsBehavior: Flickable.StopAtBounds
+            highlightMoveDuration: 150
+            delegate: Rectangle {
+                id: row
+                width: 600
+                height: 72
+                radius: 6
+                color: row.ListView.isCurrentItem ? "#E5A00D" : "#26262C"
+                Text {
+                    anchors.centerIn: parent
+                    width: parent.width - 40
+                    text: modelData.name
+                    color: row.ListView.isCurrentItem ? "black" : "white"
+                    font.pixelSize: 30
+                    elide: Text.ElideRight
+                    horizontalAlignment: Text.AlignHCenter
+                }
+            }
+        }
+
+        Text {
+            width: parent.width
+            visible: hint !== ""
+            text: hint
+            color: "#B0B0B8"
+            font.pixelSize: 24
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
+        }
+    }
+}

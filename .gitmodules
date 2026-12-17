@@ -1,0 +1,6 @@
+[submodule "sdk/libfbxqml"]
+	path = sdk/libfbxqml
+	url = https://github.com/fbx/libfbxqml.git
+[submodule "sdk/qmlapps_examples"]
+	path = sdk/qmlapps_examples
+	url = https://github.com/fbx/qmlapps_examples.git

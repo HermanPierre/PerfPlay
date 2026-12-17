@@ -1,0 +1,402 @@
+.pragma library
+// All Plex HTTP for Plex2Luxe. API contract: docs/architecture.md; endpoints: docs/plex-api.md.
+
+var BROWSE_MS = 10000, PROBE_MS = 4000;
+var DIRECT_CONTAINERS = ["mkv", "mp4", "mov", "ts", "mpegts", "avi"];
+var DIRECT_AUDIO = ["aac", "ac3", "eac3", "mp3", "flac", "vorbis"];
+
+var cfg = {};
+var clientId = "", userToken = "", server = null;
+var hlsBroken = false;
+var pending = [];     // cancel functions of in-flight requests
+var selections = {};  // partId -> {2: audioStreamID, 3: subtitleStreamID} from the last selectStreams()
+
+function uuid() {
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
+        var r = Math.random() * 16 | 0;
+        return (c === "x" ? r : (r & 3 | 8)).toString(16);
+    });
+}
+
+// Also encodes ( ) * which Plex wants escaped in X-Plex-Client-Profile-Extra.
+function qs(params) {
+    var out = [];
+    for (var k in params)
+        if (params[k] !== undefined && params[k] !== null)
+            out.push(k + "=" + encodeURIComponent(params[k]).replace(/[!'()*]/g, function (c) {
+                return "%" + c.charCodeAt(0).toString(16).toUpperCase();
+            }));
+    return out.join("&");
+}
+
+function clientParams(platform) {
+    return {
+        "X-Plex-Product": "Plex2Luxe",
+        "X-Plex-Version": "1.0",
+        "X-Plex-Platform": platform || "Freebox",
+        "X-Plex-Device": "Freebox Player",
+        "X-Plex-Device-Name": "Freebox Player",
+        "X-Plex-Client-Identifier": clientId
+    };
+}
+
+function httpError(status) {
+    if (status === 0) return "Serveur injoignable. Vérifiez la connexion réseau.";
+    if (status === 401) return "Accès refusé : reconnectez-vous à Plex.";
+    if (status === 404 || status === 410) return "Élément introuvable sur le serveur.";
+    if (status === 503) return "Le serveur Plex démarre, réessayez dans un instant.";
+    return "Erreur du serveur Plex (code " + status + ").";
+}
+
+function request(method, url, token, timeoutMs, cb, platform) {
+    var xhr = new XMLHttpRequest(), done = false, timer = null;
+    function cancel() {
+        done = true;
+        if (timer) cfg.clearTimeout(timer);
+        var i = pending.indexOf(abort);
+        if (i >= 0) pending.splice(i, 1);
+    }
+    function abort() {
+        cancel();
+        xhr.abort();
+    }
+    function finish(err, body) {
+        if (done) return;
+        cancel();
+        if (cb) cb(err, body);
+    }
+    xhr.onreadystatechange = function () {
+        if (xhr.readyState !== XMLHttpRequest.DONE || done) return;
+        if (xhr.status < 200 || xhr.status >= 300) return finish(httpError(xhr.status));
+        var body = null;
+        try {
+            body = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+        } catch (e) {
+            return finish("Réponse invalide du serveur.");
+        }
+        finish(null, body);
+    };
+    try {
+        xhr.open(method, url);
+        var h = clientParams(platform);
+        h.Accept = "application/json";
+        if (token) h["X-Plex-Token"] = token;
+        for (var k in h) xhr.setRequestHeader(k, h[k]);
+        pending.push(abort);
+        if (cfg.setTimeout)
+            timer = cfg.setTimeout(function () {
+                timer = null;
+                if (done) return;
+                finish("Le serveur ne répond pas (délai dépassé).");
+                xhr.abort();
+            }, timeoutMs);
+        xhr.send();
+    } catch (e) {
+        finish("Requête impossible : " + e);
+    }
+}
+
+function pms(method, path, params, cb, timeoutMs) {
+    if (!server || !server.uri) return cb && cb("Aucun serveur Plex sélectionné.");
+    var q = qs(params || {});
+    request(method, server.uri + path + (q ? "?" + q : ""), server.token, timeoutMs || BROWSE_MS, cb);
+}
+
+function tv(method, path, cb) {
+    request(method, (cfg.plexTv || "https://plex.tv") + path, userToken, BROWSE_MS, cb);
+}
+
+// Wraps cb: extracts MediaContainer and maps it with pick(); bad JSON shapes become an error, never a throw.
+function mc(cb, pick) {
+    return function (err, body) {
+        if (err) return cb(err);
+        var res;
+        try {
+            res = pick((body && body.MediaContainer) || {});
+        } catch (e) {
+            return cb("Réponse invalide du serveur.");
+        }
+        if (res === undefined) return cb(httpError(404));
+        cb(null, res);
+    };
+}
+
+function metadataList(c) { return c.Metadata || []; }
+
+function save() {
+    if (cfg.save) cfg.save(state());
+}
+
+// --- state
+
+function init(c) {
+    cfg = c || {};
+    clientId = cfg.clientId || "";
+    userToken = cfg.userToken || "";
+    server = cfg.server || null;
+    if (!clientId) {
+        clientId = uuid();
+        save();
+    }
+}
+
+function state() {
+    return { clientId: clientId, userToken: userToken, server: server };
+}
+
+function logout() {
+    userToken = "";
+    server = null;
+    selections = {};
+    save();
+}
+
+function abortAll() {
+    var list = pending.slice();
+    for (var i = 0; i < list.length; ++i) list[i]();
+}
+
+// --- auth (plex.tv)
+
+function createPin(cb) {
+    tv("POST", "/api/v2/pins", function (err, body) {
+        if (!err && !(body && body.id && body.code)) err = "Réponse invalide de plex.tv.";
+        cb(err, err ? null : body);
+    });
+}
+
+function checkPin(id, cb) {
+    tv("GET", "/api/v2/pins/" + id, function (err, body) {
+        if (err) return cb(err === httpError(404) ? "Ce code a expiré, un nouveau code est nécessaire." : err);
+        var token = (body && body.authToken) || null;
+        if (token) {
+            userToken = token;
+            save();
+        }
+        cb(null, token);
+    });
+}
+
+function listServers(cb) {
+    tv("GET", "/api/v2/resources?includeHttps=1&includeRelay=1&includeIPv6=1", function (err, body) {
+        if (err) return cb(err);
+        cb(null, (Array.isArray(body) ? body : []).filter(function (r) {
+            return r && String(r.provides || "").split(",").indexOf("server") >= 0;
+        }).map(function (r) {
+            r.machineIdentifier = r.clientIdentifier;
+            return r;
+        }));
+    });
+}
+
+// Order per docs/plex-api.md §3: local http twin, local https, remote https, relay; all probed in parallel,
+// the best-ranked success wins.
+function connect(srv, cb) {
+    if (!srv) return cb("Serveur inconnu.");
+    var mid = srv.machineIdentifier || srv.clientIdentifier;
+    var tiers = [[], [], [], []], seen = {};
+    (srv.connections || [{ uri: srv.uri, local: true }]).forEach(function (c) {
+        if (!c || !c.uri || c.IPv6 || (!c.local && c.uri.indexOf("https:") !== 0)) return;
+        if (c.local && !c.relay && !srv.httpsRequired && c.address && c.port)
+            tiers[0].push({ uri: "http://" + c.address + ":" + c.port, relay: false });
+        tiers[c.relay ? 3 : c.local ? 1 : 2].push(c);
+    });
+    var cands = tiers[0].concat(tiers[1], tiers[2], tiers[3]).filter(function (c) {
+        return !seen[c.uri] && (seen[c.uri] = true);
+    });
+    var results = [], decided = false;
+    function decide() {
+        for (var i = 0; i < cands.length; ++i) {
+            if (results[i] === undefined) return;   // a better-ranked probe is still running
+            if (results[i]) {
+                decided = true;
+                server = { uri: cands[i].uri, token: srv.accessToken || srv.token, name: srv.name,
+                           machineIdentifier: mid, relay: !!cands[i].relay };
+                selections = {};
+                save();
+                return cb(null, server);
+            }
+        }
+        decided = true;
+        cb("Impossible de joindre le serveur « " + (srv.name || "") + " ».");
+    }
+    if (!cands.length) return decide();
+    cands.forEach(function (c, i) {
+        request("GET", c.uri + "/identity", "", PROBE_MS, function (err, body) {
+            if (decided) return;
+            results[i] = !err && !!body && !!body.MediaContainer && body.MediaContainer.machineIdentifier === mid;
+            decide();
+        });
+    });
+}
+
+// --- browse
+
+function sections(cb) {
+    pms("GET", "/library/sections", null, mc(cb, function (c) {
+        return (c.Directory || []).filter(function (d) { return d.type === "movie" || d.type === "show"; });
+    }));
+}
+
+function sectionItems(key, start, size, cb) {
+    pms("GET", "/library/sections/" + key + "/all",
+        { sort: "titleSort", "X-Plex-Container-Start": start, "X-Plex-Container-Size": size },
+        mc(cb, function (c) {
+            return { items: c.Metadata || [], totalSize: parseInt(c.totalSize || c.size || 0, 10) || 0 };
+        }));
+}
+
+function continueWatching(cb) {
+    pms("GET", "/hubs/continueWatching", { count: 20 }, mc(cb, function (c) {
+        var hub = (c.Hub || [])[0];
+        return (hub && hub.Metadata) || c.Metadata || [];
+    }));
+}
+
+function recentlyAdded(sectionKey, cb) {
+    pms("GET", "/library/sections/" + sectionKey + "/all",
+        { sort: "addedAt:desc", "X-Plex-Container-Start": 0, "X-Plex-Container-Size": 30 }, mc(cb, metadataList));
+}
+
+function metadata(ratingKey, cb) {
+    pms("GET", "/library/metadata/" + ratingKey, null, mc(cb, function (c) { return (c.Metadata || [])[0]; }));
+}
+
+function children(ratingKey, cb) {
+    pms("GET", "/library/metadata/" + ratingKey + "/children", { excludeAllLeaves: 1 }, mc(cb, metadataList));
+}
+
+function imageUrl(path, w, h) {
+    if (!path || !server || !server.uri) return "";
+    return server.uri + "/photo/:/transcode?" + qs({ width: Math.round(w), height: Math.round(h), minSize: 1,
+        upscale: 1, format: "jpg", url: path, "X-Plex-Token": server.token });
+}
+
+// --- playback
+
+function firstMedia(item) { return ((item && item.Media) || [])[0] || null; }
+function firstPart(item) { var m = firstMedia(item); return (m && (m.Part || [])[0]) || null; }
+
+function streamsOf(part, type) {
+    return ((part && part.Stream) || []).filter(function (s) { return s && s.streamType == type; });
+}
+
+// The last selectStreams() for this part wins over the (possibly stale) Stream.selected flags.
+function selectedStream(part, type) {
+    var list = streamsOf(part, type), mem = part && selections[part.id];
+    if (mem && mem[type] !== undefined)
+        return list.filter(function (s) { return s.id == mem[type]; })[0] || null;
+    return list.filter(function (s) { return s.selected; })[0] || (type === 2 ? list[0] || null : null);
+}
+
+function canDirectPlay(item) {
+    var m = firstMedia(item), p = firstPart(item);
+    if (!p || !p.key || (server && server.relay)) return false;
+    if (DIRECT_CONTAINERS.indexOf(String(m.container || p.container).toLowerCase()) < 0) return false;
+
+    var v = streamsOf(p, 1)[0] || {};
+    var vcodec = String(v.codec || m.videoCodec).toLowerCase();
+    if ((parseInt(v.height || m.height, 10) || 0) > 1080) return false;
+    if (vcodec === "h264") {
+        if ((parseInt(v.bitDepth, 10) || 8) > 8 || /10/.test(v.profile || "") || (parseInt(v.level, 10) || 0) > 41)
+            return false;
+    } else if (["mpeg2video", "vc1", "mpeg4"].indexOf(vcodec) < 0) {
+        return false;
+    }
+
+    var a = selectedStream(p, 2);
+    if (a && a !== streamsOf(p, 2)[0]) return false;   // the box cannot switch audio tracks
+    var acodec = String(a ? a.codec : m.audioCodec).toLowerCase();
+    var dtsCore = (acodec === "dca" || acodec === "dts") && !/hd|ma|hra|x/i.test((a && a.profile) || "");
+    if (DIRECT_AUDIO.indexOf(acodec) < 0 && !dtsCore) return false;
+
+    return !selectedStream(p, 3);
+}
+
+function profileExtra(protocol) {
+    return [
+        "add-transcode-target(type=videoProfile&context=streaming&protocol="
+            + (protocol === "http" ? "http&container=mkv" : "hls&container=mpegts") + "&videoCodec=h264&audioCodec=aac,ac3)",
+        "add-direct-play-profile(type=videoProfile&container=mkv,mp4,mov,mpegts,avi&videoCodec=h264,mpeg2video,vc1,mpeg4&audioCodec=aac,ac3,eac3,mp3&subtitleCodec=*)",
+        "add-limitation(scope=videoCodec&scopeName=h264&type=upperBound&name=video.level&value=41&isRequired=true)",
+        "add-limitation(scope=videoCodec&scopeName=h264&type=upperBound&name=video.bitDepth&value=8&isRequired=true)"
+    ].join("+");
+}
+
+function playback(item, opts) {
+    opts = opts || {};
+    var direct = canDirectPlay(item), p = firstPart(item);
+    var protocol = opts.protocol || (direct ? "direct" : "hls");
+    if (protocol === "direct" && !direct) protocol = "hls";
+    if (protocol === "hls" && hlsBroken) protocol = "http";
+    var res = { url: "", protocol: protocol, session: uuid(), offsetMs: opts.offsetMs || 0 };
+    if (!p || !server || !server.uri) return res;
+
+    var relay = !!server.relay, isDirect = protocol === "direct";
+    var params = {
+        path: "/library/metadata/" + item.ratingKey, mediaIndex: 0, partIndex: 0,
+        protocol: protocol === "hls" ? "hls" : "http",
+        directPlay: isDirect ? 1 : 0, hasMDE: isDirect ? 1 : undefined, directStream: 1, directStreamAudio: 1,
+        fastSeek: 1, copyts: 1, videoResolution: relay ? "1280x720" : "1920x1080", videoQuality: 100,
+        maxVideoBitrate: relay ? 2000 : undefined, location: relay ? "wan" : "lan",
+        subtitles: selectedStream(p, 3) ? "burn" : "none", subtitleSize: 100, audioBoost: 100,
+        offset: Math.floor(res.offsetMs / 1000), mediaBufferSize: 102400, autoAdjustQuality: 0,
+        session: res.session, "X-Plex-Session-Identifier": res.session,
+        "X-Plex-Client-Profile-Name": "Generic", "X-Plex-Client-Profile-Extra": profileExtra(protocol),
+        "X-Plex-Token": server.token
+    };
+    var client = clientParams("Generic");
+    for (var k in client) params[k] = client[k];
+    var q = qs(params);
+
+    // Decision first (reserves bandwidth for direct play); its text is logged because the Generic profile is unverified.
+    request("GET", server.uri + "/video/:/transcode/universal/decision?" + q, server.token, BROWSE_MS, function (err, body) {
+        var c = (body && body.MediaContainer) || {};
+        console.log("Plex decision:", err || (c.generalDecisionCode + " " + c.generalDecisionText));
+    }, "Generic");
+
+    if (isDirect) {
+        var dq = clientParams();
+        dq["X-Plex-Token"] = server.token;
+        dq["X-Plex-Session-Identifier"] = res.session;
+        res.url = server.uri + p.key + "?" + qs(dq);
+    } else {
+        res.url = server.uri + "/video/:/transcode/universal/start." + (protocol === "hls" ? "m3u8" : "mkv") + "?" + q;
+    }
+    return res;
+}
+
+function markHlsBroken() {
+    hlsBroken = true;
+}
+
+function selectStreams(partId, audioStreamID, subtitleStreamID, cb) {
+    pms("PUT", "/library/parts/" + partId,
+        { allParts: 1, audioStreamID: audioStreamID, subtitleStreamID: subtitleStreamID }, function (err) {
+            if (!err) {
+                var mem = selections[partId] || {};
+                if (audioStreamID !== undefined && audioStreamID !== null) mem[2] = audioStreamID;
+                if (subtitleStreamID !== undefined && subtitleStreamID !== null) mem[3] = subtitleStreamID;
+                selections[partId] = mem;
+            }
+            if (cb) cb(err, !err);
+        });
+}
+
+function timeline(item, playState, timeMs, session) {
+    if (!item || !item.ratingKey) return;
+    var duration = parseInt(item.duration, 10) || 0, t = Math.max(0, Math.round(timeMs || 0));
+    pms("POST", "/:/timeline", {
+        ratingKey: item.ratingKey, key: "/library/metadata/" + item.ratingKey, state: playState,
+        time: duration ? Math.min(t, duration) : t, duration: duration || undefined,
+        "X-Plex-Session-Identifier": session
+    });
+}
+
+function pingTranscode(session) {
+    pms("GET", "/video/:/transcode/universal/ping", { session: session });
+}
+
+function stopTranscode(session) {
+    pms("GET", "/video/:/transcode/universal/stop", { session: session });
+}
