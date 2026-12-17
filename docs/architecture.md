@@ -347,7 +347,10 @@ fakeplex: `/hubs/search` matching titles (case and accent insensitive) across mo
   Down from the field → grid, Up from the first grid row → field. OK → DetailPage (movie, episode) or ShowPage
   (show, season). Green → ItemMenu (v1.3). States: "Tapez au moins 2 lettres", "Recherche…", "Aucun résultat".
 - The page stays alive in PageStack: Back from a result returns to the same query and results.
-- If the box shows no virtual keyboard when the field has focus, report it (lead will add an on-screen letter grid).
+- Native text input only (user requirement): a plain QtQuick `TextInput`, so Free's own virtual keyboard AND the
+  phone remote apps (Freebox Télécommande, FreeTelec…) that type into the focused field both work. No custom
+  on-screen letter grid. The page never intercepts letter/digit keys or `event.text`: only Up/Down/OK/Back are
+  handled, and only when the TextInput did not consume them.
 
 ### Entry points
 - Blue key (`Key_Search`, keyboard `/`) on Home and in a Library opens SearchPage.
