@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fake plex.tv + Plex Media Server for PerfPlex tests (Python 3 stdlib + the ffmpeg CLI).
+"""Fake plex.tv + Plex Media Server for PerfPlay tests (Python 3 stdlib + the ffmpeg CLI).
 
 Usage: python3 tools/fakeplex.py [--port 32400]
 Test media is generated once into tools/.fakeplex-cache/. Every request is recorded in memory:
@@ -594,7 +594,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def pin(self, pin_id):
         created, code = PINS[pin_id]
-        return {"id": pin_id, "code": code, "product": "PerfPlex", "trusted": False, "expiresIn": 1800,
+        return {"id": pin_id, "code": code, "product": "PerfPlay", "trusted": False, "expiresIn": 1800,
                 "clientIdentifier": self.headers.get("X-Plex-Client-Identifier"),
                 "authToken": USER_TOKEN if time.time() - created >= 3 else None}  # linked 3 s after creation
 
@@ -641,7 +641,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Fake plex.tv + Plex Media Server for PerfPlex tests")
+    ap = argparse.ArgumentParser(description="Fake plex.tv + Plex Media Server for PerfPlay tests")
     ap.add_argument("--port", type=int, default=32400)
     port = ap.parse_args().port
     ensure_media()

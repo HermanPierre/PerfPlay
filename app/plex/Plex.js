@@ -1,5 +1,5 @@
 .pragma library
-// All Plex HTTP for PerfPlex. API contract: docs/architecture.md; endpoints: docs/plex-api.md.
+// All Plex HTTP for PerfPlay. API contract: docs/architecture.md; endpoints: docs/plex-api.md.
 
 var BROWSE_MS = 10000, PROBE_MS = 4000;
 var DIRECT_CONTAINERS = ["mkv", "mp4", "mov", "ts", "mpegts", "avi"];
@@ -31,7 +31,7 @@ function qs(params) {
 
 function clientParams(platform) {
     return {
-        "X-Plex-Product": "PerfPlex",
+        "X-Plex-Product": "PerfPlay",
         "X-Plex-Version": "1.0",
         "X-Plex-Platform": platform || "Freebox",
         "X-Plex-Device": "Freebox Player",

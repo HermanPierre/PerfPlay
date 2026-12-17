@@ -214,7 +214,7 @@ TestCase {
         var q = query(d.url);
         compare(q["X-Plex-Token"], "fake-server-token");
         compare(q["X-Plex-Client-Identifier"], Plex.state().clientId);
-        compare(q["X-Plex-Product"], "PerfPlex");
+        compare(q["X-Plex-Product"], "PerfPlay");
         compare(q["X-Plex-Session-Identifier"], d.session);
         compare(http("GET", d.url, { Range: "bytes=0-99" }).status, 206);
         verify(logged(function (e) { return e.path.indexOf("/decision") > 0 && e.query.directPlay === "1"; }));
