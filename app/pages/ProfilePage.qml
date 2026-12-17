@@ -14,19 +14,27 @@ FocusScope {
     property var chosen: null      // profile waiting for its PIN
     property string pin: ""
     property string message: "Chargement des profils…"
+    property bool failed: false    // plex.tv error: OK retries, green logs out (a revoked token must not trap the app)
 
     Component.onDestruction: alive = false
 
     function load() {
+        failed = false;
         message = "Chargement des profils…";
         Plex.homeUsers(function (err, res) {
             if (!page || !page.alive)
                 return;
             users = res || [];
+            var st = Plex.state();
+            // plex.tv failed: never reopen the last (maybe PIN-protected) profile, or a token with no server, on our own.
+            if (err && (st.profile || !st.server)) {
+                failed = true;
+                return message = "Impossible de charger les profils.\n" + err;
+            }
             message = "";
-            // No Plex Home (or plex.tv unreachable): carry on with the account itself.
+            // No Plex Home (or plex.tv unreachable on an account that never used a profile): carry on with the account.
             if (users.length < 2)
-                return stack.clear(Plex.state().server ? "pages/HomePage.qml" : "pages/LoginPage.qml");
+                return stack.clear(st.server ? "pages/HomePage.qml" : "pages/LoginPage.qml");
             list.forceActiveFocus();
         });
     }
@@ -133,7 +141,8 @@ FocusScope {
                 font.pixelSize: 24
             }
         }
-        Keys.onReturnPressed: if (currentIndex >= 0) page.choose(users[currentIndex])
+        Keys.onReturnPressed: if (failed) page.load(); else if (currentIndex >= 0) page.choose(users[currentIndex])
+        Keys.onMenuPressed: if (failed) { Plex.logout(); stack.clear("pages/LoginPage.qml"); }
     }
 
     // 4-digit profile PIN, typed with the remote's number keys.
@@ -184,15 +193,17 @@ FocusScope {
 
     Text {
         visible: message !== ""
-        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 80 }
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: failed ? 130 : 80 }
+        horizontalAlignment: Text.AlignHCenter
         text: message
         color: "white"
         font.pixelSize: 24
     }
     KeyHint {
-        visible: message === ""
+        visible: message === "" || failed
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 80 }
-        keys: chosen ? [{ key: "digits", text: "taper le code" }, { key: "back", text: "autre profil" }]
-                     : [{ key: "ok", text: "choisir" }]
+        keys: failed ? [{ key: "ok", text: "réessayer" }, { key: "green", text: "changer de compte" }]
+              : chosen ? [{ key: "digits", text: "taper le code" }, { key: "back", text: "autre profil" }]
+                       : [{ key: "ok", text: "choisir" }]
     }
 }

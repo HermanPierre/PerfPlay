@@ -2,6 +2,7 @@ import QtQuick 2.4
 import fbx.application 1.0
 import "plex"
 import "plex/Plex.js" as Plex
+import "plex/DiskRef.js" as DiskRef
 
 Application {
     id: app
@@ -32,6 +33,12 @@ Application {
 
     Store { id: store }
 
+    // Freebox Server disk (offline copies). A Loader: a missing fbx.web/Shell (desktop) must not break the app.
+    Loader {
+        source: "plex/Disk.qml"
+        onLoaded: DiskRef.set(item)
+    }
+
     // The window is transparent on the box; hide the backdrop while video plays behind it.
     Rectangle {
         anchors.fill: parent
@@ -58,8 +65,9 @@ Application {
             clearTimeout: clearTimeout,
             save: store.save
         });
-        // Every start asks "Qui regarde ?" on a Plex Home account: never reopen the last profile on its own
-        // (it may be PIN-protected). ProfilePage goes straight to Home when there is no Plex Home.
-        stack.push(s.userToken && s.server ? "pages/ProfilePage.qml" : "pages/LoginPage.qml");
+        // Every start with a token asks "Qui regarde ?" on a Plex Home account, even with no server saved yet (a switch
+        // saves the profile's token before connecting): never reopen a profile on its own, it may be PIN-protected.
+        // ProfilePage goes on to Home (or LoginPage without a server) when there is no Plex Home.
+        stack.push(s.userToken ? "pages/ProfilePage.qml" : "pages/LoginPage.qml");
     }
 }

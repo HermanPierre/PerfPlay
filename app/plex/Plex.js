@@ -195,10 +195,10 @@ function listServers(cb) {
     });
 }
 
-// Profiles are optional: any error or no Plex Home → [].
+// No Plex Home → cb(null, []); error → cb(err, []) so the profile gate never mistakes plex.tv down for "no Home".
 function homeUsers(cb) {
     tv("GET", "/api/v2/home/users", function (err, body) {
-        cb(null, err ? [] : ((body && body.users) || []).map(function (u) {
+        cb(err || null, err ? [] : ((body && body.users) || []).map(function (u) {
             return { uuid: u.uuid, title: u.title || u.username || "", thumb: u.thumb || "",
                      protected: !!u.protected, admin: !!u.admin };
         }));

@@ -1,6 +1,7 @@
 import QtQuick 2.7
 import QtQuick.Window 2.2
 import "../plex/Plex.js" as Plex
+import "../plex/DiskRef.js" as DiskRef
 
 // Green-key actions on a movie, episode, show or season (contract v1.3). Hidden until open().
 Item {
@@ -40,6 +41,7 @@ Item {
             if (e.type === "episode" && e.grandparentRatingKey)
                 a.push({ label: "Aller à la série", run: function () { go("pages/ShowPage.qml", e.grandparentRatingKey); } });
             if (showInfo) a.push({ label: "Infos", run: function () { go("pages/DetailPage.qml", e.ratingKey); } });
+            if (DiskRef.get() && DiskRef.get().available) a.push({ label: "Télécharger sur la Freebox", run: download });
         } else {
             a.push({ label: "Ouvrir", run: openShow });
             if (viewed < leaves) a.push({ label: "Marquer comme vu", run: function () { act("markWatched"); } });
@@ -92,6 +94,15 @@ Item {
         Plex.metadata(entry.ratingKey, guarded(function (m) {
             close();
             stack.push("pages/PlayerPage.qml", { item: m, offsetMs: offsetMs });
+        }));
+    }
+
+    // Offline copy on the Freebox Server disk; the menu stays open with the outcome.
+    function download() {
+        Plex.metadata(entry.ratingKey, guarded(function (m) {
+            DiskRef.get().download(m, guarded(function () {
+                message = "Téléchargement lancé : Accueil > Téléchargements";
+            }));
         }));
     }
 

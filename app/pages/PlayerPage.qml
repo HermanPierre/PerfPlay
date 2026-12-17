@@ -31,6 +31,35 @@ FocusScope {
     property real lastKey: 0
     property int lastKeyCode: 0
     property int rev: 0             // bumped when item stream flags change (bindings do not see nested changes)
+    property bool epOpen: false     // episode strip (Down from the OSD)
+    property int epRow: 1           // strip row with focus: 0 buttons, 1 tiles
+    property int epBtn: 0
+    property var episodes: []       // Plex.children(season), cached for the season
+    property string epSeason: ""    // season of episodes, "" = not loaded (or failed: next open retries)
+    property string epWant: ""      // episode being switched to: the last OK wins
+    property int upState: 0         // next-episode card: 0 armed, 1 resolving or shown, 2 cancelled/done
+    property var upNext: null       // episode on the card
+    property int upCount: 5
+    readonly property bool canEpisodes: !!item && item.type === "episode" && !!item.parentRatingKey
+    readonly property int epCur: {
+        for (var i = 0; item && i < episodes.length; ++i)
+            if (episodes[i].ratingKey == item.ratingKey)
+                return i;
+        return -1;
+    }
+    readonly property var epButtons: {
+        var b = [];
+        if (epCur > 0)
+            b.push({ text: "Épisode précédent", idx: epCur - 1 });
+        if (epCur >= 0 && epCur < episodes.length - 1)
+            b.push({ text: "Épisode suivant", idx: epCur + 1 });
+        return b;
+    }
+    // Card time: credits marker start (only if the metadata carries markers), else 30 s before the end.
+    readonly property real upAt: {
+        var c = ((item && item.Marker) || []).filter(function (m) { return m.type === "credits"; }).pop();
+        return c && +c.startTimeOffset > 0 ? +c.startTimeOffset : durationMs - 30000;
+    }
     readonly property var qualities: [
         { id: 0, label: "Originale" }, { id: 20000, label: "20 Mb/s · 1080p" }, { id: 12000, label: "12 Mb/s · 1080p" },
         { id: 8000, label: "8 Mb/s · 1080p" }, { id: 4000, label: "4 Mb/s · 720p" }, { id: 2000, label: "2 Mb/s · 720p" }]
@@ -141,6 +170,7 @@ FocusScope {
     }
 
     function openMenu() {
+        epOpen = false;
         menuTab = 0;
         buildMenu();
         menuOpen = true;
@@ -257,7 +287,184 @@ FocusScope {
         return (h ? h + ":" + (m < 10 ? "0" : "") : "") + m + ":" + (s < 10 ? "0" : "") + s;
     }
 
+    function epLabel(e) {
+        var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+        return "S" + pad(+e.parentIndex || 0) + "E" + pad(+e.index || 0) + " · " + (e.title || "");
+    }
+
+    function openEpisodes() {
+        epOpen = true;
+        epRow = 1;
+        if (epSeason !== String(item.parentRatingKey))
+            loadEpisodes();
+        else
+            focusNext();
+    }
+
+    function closeEpisodes() {
+        epOpen = false;
+        showOsd();
+    }
+
+    // done() runs after success and failure alike (episodes stays empty on failure).
+    function loadEpisodes(done) {
+        var self = page, season = String(item.parentRatingKey);
+        epSeason = season;
+        episodes = [];
+        Plex.children(season, function (err, list) {
+            if (!self.alive || self.epSeason !== season)
+                return;
+            if (err) {
+                console.log("children:", err);
+                self.epSeason = "";
+            } else {
+                self.episodes = list;
+                self.focusNext();
+            }
+            if (done)
+                done();
+        });
+    }
+
+    // Focus on the next episode, the current one shown first.
+    function focusNext() {
+        epList.currentIndex = Math.min(epCur + 1, episodes.length - 1);
+        epList.positionViewAtIndex(Math.max(0, epCur), ListView.Beginning);
+    }
+
+    // Strip keys; false = not a strip key (play/pause, green key... keep their usual action).
+    function epKey(k) {
+        if (k === Qt.Key_Back || k === Qt.Key_Escape || k === Qt.Key_Backspace
+                || (k === Qt.Key_Up && (epRow === 0 || !epButtons.length)))
+            closeEpisodes();
+        else if (k === Qt.Key_Up) {
+            epRow = 0;
+            epBtn = epButtons.length - 1;   // "Épisode suivant" when there is one
+        } else if (k === Qt.Key_Down) {
+            if (episodes.length)
+                epRow = 1;
+        } else if (k === Qt.Key_Left || k === Qt.Key_Right) {
+            var d = k === Qt.Key_Right ? 1 : -1;
+            if (epRow === 0)
+                epBtn = Math.max(0, Math.min(epButtons.length - 1, epBtn + d));
+            else if (d > 0)
+                epList.incrementCurrentIndex();
+            else
+                epList.decrementCurrentIndex();
+        } else if (k === Qt.Key_Return || k === Qt.Key_Enter) {
+            var b = epButtons[epBtn];
+            playEpisode(epRow === 0 ? b && episodes[b.idx] : episodes[epList.currentIndex]);
+        } else
+            return false;
+        return true;
+    }
+
+    // Plays episode e (a list entry) in place; the current one keeps playing until e's metadata arrives.
+    function playEpisode(e) {
+        epOpen = false;
+        showOsd();
+        if (!e || e.ratingKey == item.ratingKey)
+            return;
+        upState = 2;
+        upNext = null;
+        var self = page, key = String(e.ratingKey);
+        epWant = key;
+        Plex.metadata(key, function (err, m) {   // playback needs Media/Part/Stream, list entries lack them
+            if (!self.alive || self.epWant !== key)
+                return;
+            self.epWant = "";
+            if (err || !m) {
+                console.log("metadata:", err);
+                if (player.status === MediaPlayer.EndOfMedia)
+                    return self.stack.pop();
+                self.switchText = "Impossible de charger l'épisode.";
+                self.switching = true;
+                return noticeTimer.restart();
+            }
+            self.endSession();
+            player.stop();
+            errorTimer.stop();
+            seekTimer.stop();
+            self.seekTarget = -1;
+            self.failed = false;
+            self.offsetMs = parseInt(m.viewOffset) || 0;
+            self.resumeMs = self.offsetMs;
+            self.item = m;
+            self.upState = 0;
+            self.showOsd();
+            Plex.applyShowTracks(m, function () { if (self.alive && self.item === m) self.start(self.offsetMs); });
+        });
+    }
+
+    // cb(next episode entry or null): next in the season, else the first episode of the next season.
+    function findNext(cb) {
+        var self = page, it = item, go = function () {
+            if (self.item !== it || self.epCur < 0)
+                return cb(null);
+            if (self.epCur < self.episodes.length - 1)
+                return cb(self.episodes[self.epCur + 1]);
+            Plex.children(it.grandparentRatingKey, function (err, seasons) {
+                if (!self.alive)
+                    return;
+                var i = -1;
+                (seasons || []).forEach(function (s, j) { if (s.ratingKey == it.parentRatingKey) i = j; });
+                var s = !err && i >= 0 ? seasons[i + 1] : null;
+                if (!s)
+                    return cb(null);
+                Plex.children(s.ratingKey, function (err2, eps) {
+                    if (self.alive)
+                        cb((!err2 && eps && eps[0]) || null);
+                });
+            });
+        };
+        if (epSeason === String(it.parentRatingKey) && episodes.length)
+            go();
+        else
+            loadEpisodes(go);
+    }
+
+    function showUpNext() {
+        upState = 1;
+        var self = page, it = item;
+        findNext(function (e) {
+            if (!self.alive || self.item !== it || self.upState !== 1)
+                return;
+            if (!e) {
+                self.upState = 2;
+                if (player.status === MediaPlayer.EndOfMedia)
+                    self.stack.pop();
+                return;
+            }
+            self.upCount = 5;
+            self.upNext = e;
+        });
+    }
+
+    function cancelUp() {
+        upState = 2;
+        upNext = null;
+        if (player.status === MediaPlayer.EndOfMedia)
+            quit();
+    }
+
+    function ended() {
+        if (canEpisodes && upState === 0)
+            showUpNext();
+        else if (upState !== 1)
+            stack.pop();
+    }
+
     onPlexStateChanged: report()
+    // Next-episode card: once past upAt; a seek back before it re-arms it.
+    onPosMsChanged: {
+        if (!canEpisodes || !p || upAt <= 0 || player.status === MediaPlayer.EndOfMedia)   // some backends rewind at the end
+            return;
+        if (posMs < upAt) {
+            upState = 0;
+            upNext = null;
+        } else if (upState === 0)
+            showUpNext();
+    }
     onMenuTabChanged: buildMenu()
     Component.onCompleted: {
         showOsd();
@@ -287,6 +494,12 @@ FocusScope {
                 applyChoice(menuList.currentIndex);
             return;
         }
+        if (epOpen && epKey(k))
+            return;
+        if (upNext && !failed && (k === Qt.Key_Return || k === Qt.Key_Enter))
+            return playEpisode(upNext);
+        if (upNext && !failed && (k === Qt.Key_Back || k === Qt.Key_Escape || k === Qt.Key_Backspace))
+            return cancelUp();
         if (k === Qt.Key_Back || k === Qt.Key_Escape || k === Qt.Key_Backspace || k === Qt.Key_MediaStop)
             quit();
         else if (failed) {
@@ -294,6 +507,8 @@ FocusScope {
                 retry();
         } else if (k === Qt.Key_Menu || k === Qt.Key_Info || k === Qt.Key_T)
             openMenu();
+        else if (k === Qt.Key_Down && canEpisodes && osdTimer.running && !event.isAutoRepeat)
+            openEpisodes();   // held Down (auto-repeat) still rewinds
         else if (k === Qt.Key_Left || k === Qt.Key_Right)
             seekBy((k === Qt.Key_Right ? 1 : -1) * holdStep(k, event.isAutoRepeat));
         else if (k === Qt.Key_Up || k === Qt.Key_AudioForward || k === Qt.Key_Forward || k === Qt.Key_MediaNext)
@@ -324,7 +539,7 @@ FocusScope {
             if (!page.alive)
                 return;
             if (status === MediaPlayer.EndOfMedia)
-                page.stack.pop();
+                page.ended();
             else
                 page.applySeek();
         }
@@ -391,6 +606,13 @@ FocusScope {
         id: osdTimer
         interval: 4000
     }
+    Timer {   // next-episode countdown
+        interval: 1000
+        repeat: true
+        running: page.alive && page.upNext !== null && !page.menuOpen && !page.epOpen && !page.failed
+            && player.playbackState !== MediaPlayer.PausedState
+        onTriggered: if (--page.upCount <= 0) page.playEpisode(page.upNext)
+    }
 
     Rectangle {
         anchors.centerIn: parent
@@ -409,10 +631,11 @@ FocusScope {
     }
 
     Rectangle {
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        id: osd
+        anchors { left: parent.left; right: parent.right; bottom: page.epOpen ? strip.top : parent.bottom }
         height: 160
         color: "#B0000000"
-        visible: osdTimer.running && !page.failed
+        visible: (osdTimer.running || page.epOpen) && !page.failed
 
         Text {
             anchors { left: parent.left; right: modeText.left; top: parent.top; margins: 40; topMargin: 24 }
@@ -452,6 +675,136 @@ FocusScope {
         KeyHint {
             anchors { right: parent.right; top: bar.bottom; rightMargin: 40; topMargin: 16 }
             keys: [{ key: "green", text: "audio, sous-titres, qualité" }]
+        }
+        Image {   // Down = episode strip
+            visible: page.canEpisodes && !page.epOpen
+            anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 10 }
+            source: "../images/chevron.png"
+            smooth: false
+        }
+    }
+
+    Rectangle {
+        id: strip
+        visible: page.epOpen
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        height: 296
+        color: "#1A1A20"
+        Row {
+            id: epBtns
+            x: 40
+            y: 20
+            height: 44
+            spacing: 16
+            Repeater {
+                model: page.epButtons
+                Rectangle {
+                    readonly property bool sel: page.epRow === 0 && index === page.epBtn
+                    width: btnText.width + 40
+                    height: 44
+                    radius: 6
+                    color: sel ? "#E5A00D" : "#2E2E36"
+                    Text {
+                        id: btnText
+                        anchors.centerIn: parent
+                        text: modelData.text
+                        font.pixelSize: 22
+                        color: parent.sel ? "black" : "white"
+                    }
+                }
+            }
+        }
+        KeyHint {
+            anchors { right: parent.right; rightMargin: 40; verticalCenter: epBtns.verticalCenter }
+            keys: [{ key: "ok", text: "lire" }, { key: "back", text: "fermer" }]
+        }
+        ListView {
+            id: epList
+            anchors { left: parent.left; right: parent.right; top: epBtns.bottom; leftMargin: 40; rightMargin: 40; topMargin: 20 }
+            height: 126 + 64   // tile + 2-line title below it
+            orientation: ListView.Horizontal
+            spacing: 20
+            clip: true
+            interactive: false
+            focus: page.epOpen && page.epRow === 1   // the current Poster draws its focus frame
+            highlightMoveDuration: 0
+            highlightResizeDuration: 0
+            model: page.episodes
+            onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+            delegate: Poster {
+                width: 224
+                height: 126
+                thumb: modelData.thumb || ""
+                title: ""   // Poster's own title is one elided line: 2 lines drawn below instead
+                progress: +modelData.viewOffset && +modelData.duration ? modelData.viewOffset / modelData.duration : 0
+                watched: +modelData.viewCount > 0
+                Rectangle {   // current episode
+                    visible: modelData.ratingKey == page.item.ratingKey
+                    x: 6
+                    y: 6
+                    width: nowText.width + 16
+                    height: 26
+                    radius: 4
+                    color: "#E5A00D"
+                    Text {
+                        id: nowText
+                        anchors.centerIn: parent
+                        text: "En cours"
+                        color: "black"
+                        font.pixelSize: 16
+                        font.bold: true
+                    }
+                }
+                Text {
+                    y: parent.height + 6
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    color: parent.activeFocus ? "white" : "#b4b4bc"
+                    font.pixelSize: 22
+                    text: (modelData.index ? modelData.index + ". " : "") + (modelData.title || "")
+                }
+            }
+        }
+        Text {
+            visible: page.episodes.length === 0
+            anchors.centerIn: epList
+            color: "#B0B0B8"
+            font.pixelSize: 24
+            text: page.epSeason ? "Chargement…" : "Impossible de charger les épisodes."
+        }
+    }
+
+    Rectangle {   // next-episode card
+        visible: page.upNext !== null && !page.epOpen && !page.menuOpen && !page.failed
+        anchors { right: parent.right; bottom: osd.visible ? osd.top : parent.bottom; margins: 30 }
+        width: 460
+        height: upCol.height + 40
+        radius: 8
+        color: "#1A1A20"
+        Column {
+            id: upCol
+            x: 20
+            y: 20
+            width: parent.width - 40
+            spacing: 10
+            Text {
+                width: parent.width
+                elide: Text.ElideRight
+                color: "white"
+                font.pixelSize: 24
+                font.bold: true
+                text: page.upNext ? "Épisode suivant : " + page.epLabel(page.upNext) : ""
+            }
+            Text {
+                color: "#E5A00D"
+                font.pixelSize: 22
+                text: "dans " + page.upCount + " s"
+            }
+            KeyHint {
+                keys: [{ key: "ok", text: "lire maintenant" }, { key: "back", text: "annuler" }]
+            }
         }
     }
 

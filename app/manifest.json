@@ -4,7 +4,10 @@
     "description": "PerfPlay : lecteur ultra fluide pour vos serveurs Plex, sur Freebox Player",
     "capabilities": {
         "net_lan": "required",
-        "net_wan": "required"
+        "net_wan": "required",
+        "net_gw": "required",
+        "gw_downloader": "required",
+        "gw_explorer": "required"
     },
     "entryPoints": {
         "main": {

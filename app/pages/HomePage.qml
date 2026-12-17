@@ -1,6 +1,7 @@
 import QtQuick 2.7
 import "../components"
 import "../plex/Plex.js" as Plex
+import "../plex/DiskRef.js" as DiskRef
 
 FocusScope {
     id: page
@@ -17,6 +18,7 @@ FocusScope {
     property bool ready: false
     property int pending: 0        // first-load rows still waiting for their answer
     property int imgWait: 0        // posters created before ready, image not settled yet
+    property string typed: ""      // last digits typed: "2512" toggles the Christmas theme (easter egg)
 
     anchors.fill: parent
     Component.onDestruction: alive = false
@@ -130,7 +132,9 @@ FocusScope {
                         addRow(rows.count, String(shown[k].key), "Ajoutés récemment — " + shown[k].title);
                         load(String(shown[k].key));
                     }
-                    fill(rid, err, [{ type: "search", title: "Rechercher", sub: "" }].concat(shown.map(function (s) {
+                    var disk = DiskRef.get() && DiskRef.get().available
+                        ? [{ type: "downloads", title: "Téléchargements", sub: "Disque Freebox" }] : [];
+                    fill(rid, err, [{ type: "search", title: "Rechercher", sub: "" }].concat(disk, shown.map(function (s) {
                         return { type: "section", ratingKey: String(s.key), title: String(s.title || ""),
                                  sub: s.type === "show" ? "Séries" : "Films" };
                     }), shown.length < secs.length
@@ -149,6 +153,8 @@ FocusScope {
             stack.push("pages/SearchPage.qml");
         else if (m.type === "all")
             stack.push("pages/LibrariesPage.qml");
+        else if (m.type === "downloads")
+            stack.push("pages/DownloadsPage.qml");
         else if (m.type === "section")
             stack.push("pages/LibraryPage.qml", { sectionKey: m.ratingKey, title: m.title });
         else if (m.type === "movie" || m.type === "episode")
@@ -208,6 +214,13 @@ FocusScope {
             event.accepted = true;
         } else if (hasProfiles && (event.key === Qt.Key_Back || event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace)) {
             stack.clear("pages/ProfilePage.qml");   // Back on Home of a Plex Home account: "Qui regarde ?", not quit
+            event.accepted = true;
+        } else if (event.key >= Qt.Key_0 && event.key <= Qt.Key_9) {
+            typed = (typed + (event.key - Qt.Key_0)).slice(-4);
+            if (typed === "2512") {
+                rowsView.headerItem.festive.toggle();
+                typed = "";
+            }
             event.accepted = true;
         }
     }
@@ -270,14 +283,29 @@ FocusScope {
         boundsBehavior: Flickable.StopAtBounds
 
         header: Item {
+            property alias festive: garland
             width: rowsView.width
             height: 70
+            Festive {
+                id: garland
+                width: parent.width
+            }
             Text {
+                id: serverName
                 x: 40
                 anchors.verticalCenter: parent.verticalCenter
                 text: ((Plex.state().server || {}).name || "") + (Plex.state().profile ? " · " + Plex.state().profile : "")
                 color: "#b4b4bc"
                 font.pixelSize: 24
+            }
+            Text {
+                visible: garland.active
+                x: serverName.x + serverName.width + (serverName.width > 0 ? 28 : 0)
+                anchors.baseline: serverName.baseline
+                text: "Joyeux Noël"
+                color: "#E0B83A"
+                font.pixelSize: 22
+                font.italic: true
             }
             KeyHint {
                 anchors.right: parent.right
