@@ -50,15 +50,24 @@ FocusScope {
             // Only "Reprendre" comes back after being removed (refresh in activated()).
             if (err || !list.length)
                 return;
+            var atTop = rowsView.currentIndex <= 0;
             addRow(0, rid, "Reprendre");
+            // The view keeps the focused row, which would leave the new top row cut off above it.
+            if (atTop)
+                rowsView.currentIndex = 0;
             i = 0;
         }
         if (err)
             rows.setProperty(i, "rowStatus", "Échec du chargement — OK = réessayer");
         else if (!list.length)
             rows.remove(i);
-        else
-            rows.set(i, { rowStatus: "", rowItems: list });
+        else {
+            // Fill the nested model in place: replacing the role does not reach an existing delegate.
+            var m = rows.get(i).rowItems;
+            m.clear();
+            m.append(list);
+            rows.setProperty(i, "rowStatus", "");
+        }
     }
 
     function load(rid) {

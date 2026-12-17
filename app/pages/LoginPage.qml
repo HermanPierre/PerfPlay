@@ -97,7 +97,7 @@ FocusScope {
             if (Date.now() > expiresAt)
                 return newPin();
             Plex.checkPin(pinId, guard(function (err, token) {
-                if (err && /404|410/.test(String(err)))
+                if (err && /404|410|expiré/.test(String(err)))   // Plex.js turns 404 into "Ce code a expiré…"
                     newPin();
                 else if (err)
                     fail("Impossible de vérifier le code.\n" + err, newPin);

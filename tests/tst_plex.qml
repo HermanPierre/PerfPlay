@@ -154,7 +154,7 @@ TestCase {
 
         compare(ok(function (cb) { Plex.recentlyAdded("1", cb); }).length, 30);
         var cw = ok(function (cb) { Plex.continueWatching(cb); });
-        verify(cw.some(function (m) { return m.ratingKey === "1004" && m.viewOffset === 20000; }));
+        verify(cw.some(function (m) { return m.ratingKey === "1004" && m.viewOffset > 0; }));
     }
 
     function test_05_metadata_children() {
@@ -178,7 +178,7 @@ TestCase {
     }
 
     function test_06_canDirectPlay() {
-        var expected = { "1001": true, "1002": false, "1003": true, "1004": true, "1005": true, "1006": true, "2201": true };
+        var expected = { "1001": true, "1002": false, "1003": true, "1004": false, "1005": true, "1006": true, "2201": true };
         for (var rk in expected)
             compare(Plex.canDirectPlay(meta(rk)), expected[rk], "fixture " + rk);
 
@@ -271,14 +271,14 @@ TestCase {
         verify(meta("1003").Media[0].Part[0].Stream[3].selected, "selection stored by the server");
 
         Plex.timeline(m, "playing", 5000, b.session);
-        Plex.timeline(m, "paused", 999999, b.session);
+        Plex.timeline(m, "paused", m.duration + 999999, b.session);
         Plex.pingTranscode(b.session);
         Plex.stopTranscode(b.session);
         verify(logged(function (e) {
             return e.path === "/:/timeline" && e.query.state === "playing" && e.query.time === "5000"
                 && e.query.ratingKey === "1003" && e.query["X-Plex-Session-Identifier"] === b.session;
         }));
-        verify(logged(function (e) { return e.path === "/:/timeline" && e.query.time === "60000"; }), "time clamped");
+        verify(logged(function (e) { return e.path === "/:/timeline" && e.query.time === String(m.duration); }), "time clamped");
         verify(logged(function (e) { return e.path === "/video/:/transcode/universal/ping" && e.query.session === b.session; }));
         verify(logged(function (e) { return e.path === "/video/:/transcode/universal/stop" && e.query.session === b.session; }));
 

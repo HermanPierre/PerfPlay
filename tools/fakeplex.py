@@ -6,6 +6,7 @@ Test media is generated once into tools/.fakeplex-cache/. Every request is recor
 GET /_log returns [{method, path, query}], POST /_log/clear empties it.
 """
 import argparse
+import colorsys
 import json
 import os
 import re
@@ -37,28 +38,83 @@ FONT = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ?", [
     (0x46, 0x49, 0x49, 0x49, 0x31), (0x01, 0x01, 0x7F, 0x01, 0x01), (0x3F, 0x40, 0x40, 0x40, 0x3F),
     (0x1F, 0x20, 0x40, 0x20, 0x1F), (0x3F, 0x40, 0x38, 0x40, 0x3F), (0x63, 0x14, 0x08, 0x14, 0x63),
     (0x07, 0x08, 0x70, 0x08, 0x07), (0x61, 0x51, 0x49, 0x45, 0x43), (0x02, 0x01, 0x51, 0x09, 0x06)]))
+FONT.update(zip("0123456789 ':-.,!()&", [
+    (0x3E, 0x51, 0x49, 0x45, 0x3E), (0x00, 0x42, 0x7F, 0x40, 0x00), (0x42, 0x61, 0x51, 0x49, 0x46),
+    (0x21, 0x41, 0x45, 0x4B, 0x31), (0x18, 0x14, 0x12, 0x7F, 0x10), (0x27, 0x45, 0x45, 0x45, 0x39),
+    (0x3C, 0x4A, 0x49, 0x49, 0x30), (0x01, 0x71, 0x09, 0x05, 0x03), (0x36, 0x49, 0x49, 0x49, 0x36),
+    (0x06, 0x49, 0x49, 0x29, 0x1E), (0x00, 0x00, 0x00), (0x00, 0x05, 0x03, 0x00), (0x00, 0x36, 0x36, 0x00),
+    (0x08, 0x08, 0x08, 0x08, 0x08), (0x00, 0x60, 0x60, 0x00), (0x00, 0x50, 0x30, 0x00), (0x00, 0x5F, 0x00),
+    (0x00, 0x1C, 0x22, 0x41), (0x41, 0x22, 0x1C, 0x00), (0x36, 0x49, 0x55, 0x22, 0x50)]))
 COLORS = [(192, 57, 43), (41, 128, 185), (39, 174, 96), (142, 68, 173), (211, 84, 0), (22, 160, 133),
           (127, 140, 141), (44, 62, 80)]
 
 
-def render_png(text, w, h, bg, fg):
-    """RGBA PNG of size w x h, text centered in the bitmap font."""
+def glyph_cols(text):
     cols = []
     for ch in text:
         cols += list(FONT.get(ch, FONT["?"])) + [0]
-    cols = cols[:-1]
-    s = max(1, min(w * 4 // 5 // len(cols), h * 3 // 5 // 7))
-    x0, y0 = (w - len(cols) * s) // 2, (h - 7 * s) // 2
-    bg, fg = bytes(bg), bytes(fg)
-    blank = b"\x00" + bg * w
-    glyph_rows = [b"\x00" + bg * x0 + b"".join((fg if (c >> y) & 1 else bg) * s for c in cols)
-                  + bg * (w - x0 - len(cols) * s) for y in range(7)]
-    raw = b"".join(glyph_rows[(y - y0) // s] if y0 <= y < y0 + 7 * s else blank for y in range(h))
+    return cols[:-1]
+
+
+def text_png(w, h, blocks, top, bottom):
+    """RGBA PNG w x h: vertical gradient top -> bottom, plus centred text lines blocks = [(text, scale, y, rgba)]."""
+    runs = {}  # pixel row -> [(x0, x1, rgba)]
+    for text, s, y0, fg in blocks:
+        cols = glyph_cols(text)
+        x0 = (w - len(cols) * s) // 2
+        for gy in range(7):
+            on = [i for i, c in enumerate(cols) if (c >> gy) & 1]
+            for y in range(y0 + gy * s, y0 + (gy + 1) * s):
+                runs.setdefault(y, []).extend((x0 + i * s, x0 + (i + 1) * s, bytes(fg)) for i in on)
+    raw = bytearray()
+    for y in range(h):
+        t = y / max(1, h - 1)
+        row = bytearray(bytes(round(a + (b - a) * t) for a, b in zip(top, bottom)) * w)
+        for xa, xb, fg in runs.get(y, ()):
+            xa, xb = max(0, xa), min(w, xb)
+            if xb > xa:
+                row[xa * 4:xb * 4] = fg * (xb - xa)
+        raw += b"\x00" + row
 
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+            + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b""))
+
+
+def render_png(text, w, h, bg, fg):
+    """RGBA PNG of size w x h, text centered in the bitmap font."""
+    s = max(1, min(w * 4 // 5 // len(glyph_cols(text)), h * 3 // 5 // 7))
+    return text_png(w, h, [(text, s, (h - 7 * s) // 2, fg)], bg, bg)
+
+
+def poster_png(title, year, w, h, art=False):
+    """Movie-poster look without PIL (ffmpeg here has no drawtext): gradient per title, wrapped title, year."""
+    plain = unicodedata.normalize("NFD", title.replace("Œ", "OE").replace("œ", "oe").replace("’", "'"))
+    plain = "".join(c for c in plain.upper() if c in FONT).split()
+    hue = zlib.crc32(title.encode()) % 360 / 360
+    top = [round(c * 255) for c in colorsys.hsv_to_rgb(hue, 0.55 if art else 0.7, 0.45 if art else 0.85)] + [255]
+    bottom = [round(c * 255) for c in colorsys.hsv_to_rgb((hue + 0.1) % 1, 0.8, 0.12)] + [255]
+    max_lines = 3 if art else 5
+    for s in range(max(1, w // (40 if art else 30)), 0, -1):
+        per = max(1, int(w * 0.88 + s) // (6 * s))
+        lines = []
+        for word in plain:
+            while len(word) > per:
+                lines, word = lines + [word[:per]], word[per:]
+            if lines and len(lines[-1]) + 1 + len(word) <= per:
+                lines[-1] += " " + word
+            else:
+                lines.append(word)
+        if len(lines) <= max_lines and len(lines) * 9 * s <= h * 0.55:
+            break
+    lines = lines[:max_lines]
+    y = int(h * 0.42) - len(lines) * 9 * s // 2
+    blocks = [(line, s, y + i * 9 * s, (255, 255, 255, 255)) for i, line in enumerate(lines)]
+    if year:
+        ys = max(1, s * 2 // 3)
+        blocks.append((str(year), ys, h - 7 * ys - h // 12, (235, 225, 200, 255)))
+    return text_png(w, h, blocks, top, bottom)
 
 
 def ensure_media():
@@ -108,30 +164,75 @@ def media(rk, container="mp4", video=None, audio=(("aac", "fre", None),), subs=(
                  height=v["height"], videoResolution=str(v["height"]), bitrate=4000, duration=DURATION, Part=[part])]
 
 
-def add(rk, kind, title, parent=None, **extra):
+WHO = ["Une institutrice à la retraite", "Un jeune boulanger lyonnais", "Deux sœurs que tout oppose",
+       "Un commissaire désabusé", "Une violoniste prodige", "Un ancien boxeur", "Une famille de vignerons",
+       "Un journaliste parisien", "Une adolescente rebelle", "Un pilote de l'Aéropostale", "Un chef étoilé en crise",
+       "Une avocate obstinée", "Un facteur rêveur"]
+WHERE = ["à Marseille", "dans un village du Jura", "sur la côte bretonne", "à Montmartre", "dans les Alpes",
+         "à Bordeaux", "sur une péniche du canal du Midi", "dans le Paris des années 60", "à Lille", "en Camargue",
+         "dans une station balnéaire normande"]
+WHAT = ["découvre un secret de famille enfoui depuis la guerre",
+        "se lance dans une course contre la montre pour sauver son commerce",
+        "voit sa vie bouleversée par l'arrivée d'un mystérieux voisin",
+        "enquête sur une série de disparitions inexpliquées",
+        "doit renouer avec un père perdu de vue depuis vingt ans", "prépare en secret le concours de sa vie",
+        "tente de réunir une bande d'amis d'enfance", "hérite d'un hôtel au bord de la faillite"]
+TONE = ["Une comédie tendre et lumineuse.", "Un drame intimiste porté par des comédiens remarquables.",
+        "Un polar haletant aux dialogues ciselés.", "Une chronique douce-amère sur le temps qui passe.",
+        "Une aventure pleine de rebondissements.", "Un film choral drôle et émouvant."]
+EP_TITLES = ["Le retour", "Fausses pistes", "La nuit des aveux", "Sous la surface", "Le choix", "Tempête",
+             "Les absents", "Point de non-retour", "Héritage"]
+
+
+def blurb(rk):
+    return (f"{WHO[rk % len(WHO)]} {WHERE[rk // 3 % len(WHERE)]} {WHAT[rk // 7 % len(WHAT)]}. "
+            f"{TONE[rk // 11 % len(TONE)]}")
+
+
+def add(rk, kind, title, parent=None, minutes=None, **extra):
     it = dict(ratingKey=str(rk), key=f"/library/metadata/{rk}", type=kind, title=title, year=1950 + rk % 70,
-              summary=f"Résumé de « {title} » : une histoire fictive pour les tests de Plex2Luxe.",
+              summary=blurb(rk),
               thumb=f"/library/metadata/{rk}/thumb/1700000000", art=f"/library/metadata/{rk}/art/1700000000",
               addedAt=1700000000 + rk * 60)
     if kind in ("movie", "episode"):
-        it.update(duration=DURATION, Media=media(rk))
+        # Plausible durations on screen; every file still plays the same 60 s test video (DURATION).
+        minutes = minutes or (85 + rk * 37 % 61 if kind == "movie" else 42 + rk * 7 % 14)
+        it.update(duration=minutes * 60000, Media=media(rk))
     it.update(extra)
     it = {k: v for k, v in it.items() if v is not None}
+    for m in it.get("Media", []):
+        m["duration"] = it["duration"]
+        for part in m["Part"]:
+            part["duration"] = it["duration"]
     ITEMS[str(rk)] = it
     if parent:
         CHILDREN.setdefault(str(parent), []).append(str(rk))
     return it
 
 
-add(1001, "movie", "Le Fabuleux Destin d'Amélie Poulain")  # H.264/AAC mp4: direct play
-add(1002, "movie", "Les Évadés de la planète Rouge (4K HDR)", Media=media(1002, "mkv", dict(
-    codec="hevc", bitDepth=10, profile="main 10", level=153, width=3840, height=2160, displayTitle="4K (HEVC Main 10)")))
-add(1003, "movie", "La Cité de la peur : édition spéciale", Media=media(
-    1003, "mkv", audio=(("aac", "fre", None), ("dca", "eng", "dts")), subs=(("srt", "fre"), ("pgs", "eng"))))
-add(1004, "movie", "La Grande Vadrouille", viewOffset=20000)
-add(1005, "movie", "Les Parapluies de Cherbourg", thumb=None, art=None)
+add(1001, "movie", "Le Fabuleux Destin d'Amélie Poulain", minutes=122, year=2001,  # H.264/AAC mp4: direct play
+    summary="À Montmartre, une serveuse rêveuse décide de faire en secret le bonheur des gens qui l'entourent, "
+            "au risque d'oublier le sien. Un conte moderne plein de fantaisie.")
+add(1002, "movie", "Les Évadés de la planète Rouge (4K HDR)", minutes=138, year=2023, Media=media(1002, "mkv", dict(
+    codec="hevc", bitDepth=10, profile="main 10", level=153, width=3840, height=2160, displayTitle="4K (HEVC Main 10)")),
+    summary="En 2087, cinq mineurs condamnés aux travaux forcés sur Mars préparent une évasion insensée à bord "
+            "d'une navette de ravitaillement. Une odyssée spatiale spectaculaire.")
+add(1003, "movie", "La Cité de la peur : édition spéciale", minutes=93, year=1994, Media=media(
+    1003, "mkv", audio=(("aac", "fre", None), ("dca", "eng", "dts")), subs=(("srt", "fre"), ("pgs", "eng"))),
+    summary="Pendant le Festival de Cannes, l'attachée de presse d'un film d'horreur fauché voit dans une série "
+            "de meurtres l'occasion rêvée d'en faire la promotion. Une comédie absurde devenue culte.")
+# In progress at 41 %: TrueHD forces a transcode, and transcodes ignore offset, so resuming plays the 60 s video.
+add(1004, "movie", "La Grande Vadrouille", minutes=132, year=1966, viewOffset=3247200,
+    Media=media(1004, "mkv", audio=(("truehd", "fre", None),)),
+    summary="En 1942, un chef d'orchestre et un peintre en bâtiment aident trois aviateurs anglais à traverser "
+            "la France occupée jusqu'en zone libre. Un classique de la comédie française.")
+add(1005, "movie", "Les Parapluies de Cherbourg", minutes=91, year=1964, thumb=None, art=None,
+    summary="À Cherbourg, la fille d'une marchande de parapluies et un jeune garagiste s'aiment, mais la guerre "
+            "d'Algérie va les séparer. Un drame romantique entièrement chanté.")
 add(1006, "movie", "Il était une fois à Château-Thierry : la très longue épopée estivale d'Hélène, "
-                   "de Gaël et de Françoise (version intégrale restaurée)")
+                   "de Gaël et de Françoise (version intégrale restaurée)", minutes=168, year=2019,
+    summary="Le temps d'un été dans l'Aisne, trois amis d'enfance rénovent la maison familiale et règlent de "
+            "vieux comptes. Une fresque tendre, ici dans sa version longue restaurée.")
 WORDS = ["À bout de souffle", "Bienvenue à Gérardmer", "Ça tourne", "Désirs d'été", "Élégie de Noël",
          "Fièvre à Pâques", "Garçon manqué", "Hôtel du Nord", "Île déserte", "Jeux interdits", "Kermesse héroïque",
          "L'Écume des jours", "Mélodie en sous-sol", "Nuit étoilée", "Œil pour œil", "Pépé le Moko",
@@ -139,18 +240,53 @@ WORDS = ["À bout de souffle", "Bienvenue à Gérardmer", "Ça tourne", "Désirs
          "Vénus beauté", "Week-end à Zuydcoote", "Xénia", "Yeux sans visage", "Zéro de conduite"]
 for n in range(119):
     add(1007 + n, "movie", f"{WORDS[n % len(WORDS)]} {n // len(WORDS) + 1}")
+
 SHOW = "Les Chroniques de l'Été"
-add(2001, "show", SHOW, key="/library/metadata/2001/children", childCount=2, leafCount=16)
+add(2001, "show", SHOW, key="/library/metadata/2001/children", childCount=2, leafCount=16, year=2021,
+    summary="Chaque été, une bande d'amis se retrouve dans une petite ville au bord de l'écluse. Entre premières "
+            "amours et vieux secrets, rien ne se passe jamais comme prévu.")
 for season in (1, 2):
     srk = 2100 + season
     add(srk, "season", f"Saison {season}", parent=2001, index=season, parentRatingKey="2001", parentTitle=SHOW,
-        key=f"/library/metadata/{srk}/children", leafCount=8)
+        key=f"/library/metadata/{srk}/children", leafCount=8, year=2020 + season)
     for ep in range(1, 9):
         erk = 2200 + (season - 1) * 8 + ep
         add(erk, "episode", f"Épisode {ep} : le secret de l'écluse n°{ep}", parent=srk, index=ep, parentIndex=season,
-            parentRatingKey=str(srk), grandparentRatingKey="2001", grandparentTitle=SHOW,
-            grandparentThumb="/library/metadata/2001/thumb/1700000000", viewOffset=15000 if erk == 2203 else None)
-SECTIONS = {"1": [rk for rk, it in ITEMS.items() if it["type"] == "movie"], "2": ["2001"], "3": []}
+            parentRatingKey=str(srk), grandparentRatingKey="2001", grandparentTitle=SHOW, year=2020 + season,
+            grandparentThumb="/library/metadata/2001/thumb/1700000000",
+            summary=f"Saison {season}, épisode {ep}. {blurb(erk)}")
+# In progress at 40 %, HEVC so it resumes through a transcode (see 1004).
+ITEMS["2203"].update(viewOffset=1104000, Media=media(2203, "mkv", dict(
+    codec="hevc", profile="main", level=120, width=1920, height=1080, displayTitle="1080p (HEVC)")))
+ITEMS["2203"]["Media"][0]["duration"] = ITEMS["2203"]["Media"][0]["Part"][0]["duration"] = ITEMS["2203"]["duration"]
+
+# More shows so the "Séries" rows look like a real library: (title, year, summary, seasons, episodes per season).
+for i, (title, year, summary, n_seasons, n_eps) in enumerate([
+        ("Brigade du Vieux-Port", 2018, "À Marseille, une brigade de police atypique résout les affaires les plus "
+         "étranges de la cité phocéenne, entre calanques et quartiers nord.", 3, 8),
+        ("Les Vignes de Saint-Aubin", 2016, "Une famille de vignerons bourguignons se déchire autour de l'héritage "
+         "du domaine, le temps des vendanges.", 2, 6),
+        ("Urgences Lariboisière", 2020, "Le quotidien intense d'une équipe d'internes aux urgences d'un grand "
+         "hôpital parisien.", 2, 8),
+        ("Le Dernier Phare", 2022, "Sur une île bretonne coupée du monde, la gardienne d'un phare reçoit des "
+         "messages venus d'un autre temps.", 1, 6),
+        ("Les Toqués de Lyon", 2019, "Un jeune chef reprend le bouchon lyonnais de son grand-père et se bat pour "
+         "le sauver de la faillite.", 2, 7)], start=1):
+    show_rk = 3000 + 100 * i
+    add(show_rk, "show", title, key=f"/library/metadata/{show_rk}/children", childCount=n_seasons,
+        leafCount=n_seasons * n_eps, year=year, summary=summary)
+    for season in range(1, n_seasons + 1):
+        srk = show_rk + 10 * season
+        add(srk, "season", f"Saison {season}", parent=show_rk, index=season, parentRatingKey=str(show_rk),
+            parentTitle=title, key=f"/library/metadata/{srk}/children", leafCount=n_eps, year=year + season - 1)
+        for ep in range(1, n_eps + 1):
+            erk = srk + ep
+            add(erk, "episode", f"{EP_TITLES[(season * 3 + ep) % len(EP_TITLES)]}", parent=srk, index=ep,
+                parentIndex=season, parentRatingKey=str(srk), grandparentRatingKey=str(show_rk),
+                grandparentTitle=title, grandparentThumb=f"/library/metadata/{show_rk}/thumb/1700000000",
+                year=year + season - 1, summary=f"Saison {season}, épisode {ep}. {blurb(erk)}")
+SECTIONS = {"1": [rk for rk, it in ITEMS.items() if it["type"] == "movie"],
+            "2": [rk for rk, it in ITEMS.items() if it["type"] == "show"], "3": []}
 DIRECTORIES = [dict(key="1", type="movie", title="Films", agent="tv.plex.agents.movie"),
                dict(key="2", type="show", title="Séries", agent="tv.plex.agents.series"),
                dict(key="3", type="artist", title="Musique", agent="tv.plex.agents.music")]
@@ -358,14 +494,14 @@ class Handler(BaseHTTPRequestHandler):
     def poster(self, q):
         w = min(max(int(float(q.get("width") or 300)), 16), 1920)
         h = min(max(int(float(q.get("height") or 450)), 16), 1920)
-        m = re.search(r"/library/metadata/(\d+)/", q.get("url", ""))
+        url = q.get("url", "")
+        m = re.search(r"/library/metadata/(\d+)/", url)
         it = ITEMS.get(m[1]) if m else None
-        key = (it["ratingKey"] if it else "?", w, h)
+        art = "/art/" in url
+        key = (it["ratingKey"] if it else "?", w, h, art)
         if key not in POSTERS:
-            title = it["title"] if it else "?"
-            initial = unicodedata.normalize("NFD", next((c for c in title if c.isalnum()), "?"))[0].upper()
-            color = COLORS[int(key[0]) % len(COLORS)] if it else (90, 90, 90)
-            POSTERS[key] = render_png(initial, w, h, color + (255,), (255, 255, 255, 255))
+            POSTERS[key] = (poster_png(it["title"], it.get("year"), w, h, art) if it
+                            else render_png("?", w, h, (90, 90, 90, 255), (255, 255, 255, 255)))
         return POSTERS[key]
 
 

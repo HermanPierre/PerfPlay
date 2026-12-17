@@ -29,12 +29,13 @@ FocusScope {
 
     function load() {
         message = "Chargement…";
+        var self = page;   // after destruction, context lookups (alive, page) throw ReferenceError
         Plex.metadata(ratingKey, function (err, m) {
-            if (!alive) return;
+            if (!self.alive) return;
             if (err) return fail(err, load);
             show = m || {};
             Plex.children(ratingKey, function (err, list) {
-                if (!alive) return;
+                if (!self.alive) return;
                 if (err) return fail(err, load);
                 cache = {};
                 seasons = list || [];
@@ -60,8 +61,9 @@ FocusScope {
             message = !c ? "Chargement…" : c.length ? "" : "Aucun épisode";
             if (c) return;
         }
+        var self = page;
         Plex.children(s.ratingKey, function (err, list) {
-            if (!alive) return;
+            if (!self.alive) return;
             if (!err) cache[s.ratingKey] = list || [];
             if (s !== seasons[seasonList.currentIndex]) return;
             if (err) return fail(err, function () { loadSeason(refresh); });
