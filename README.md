@@ -1,7 +1,7 @@
 # PerfPlay
 
 Lecteur Plex ultra fluide pour Freebox Player (Révolution / Delta). QML sur Qt 5, aucune animation,
-lecture directe quand la box sait décoder, sinon transcodage par le serveur Plex (sous-titres incrustés).
+lecture directe quand la box sait décoder, sinon transcodage par le serveur Plex.
 
 > Projet indépendant, non affilié à Plex Inc. ni à Free.
 

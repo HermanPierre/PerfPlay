@@ -83,12 +83,6 @@ FocusScope {
         : player.playbackState === MediaPlayer.PausedState ? "paused"
         : player.playbackState !== MediaPlayer.PlayingState ? ""
         : buffering ? "buffering" : "playing"
-    readonly property bool burn: {
-        rev;
-        var part = ((((item && item.Media) || [])[0] || {}).Part || [])[0] || {};
-        return (part.Stream || []).some(function (s) { return s.streamType == 3 && s.selected; });
-    }
-
     function start(ms, protocol) {
         if (!alive)
             return;
@@ -692,7 +686,7 @@ FocusScope {
             anchors { right: parent.right; top: parent.top; margins: 40; topMargin: 28 }
             color: "#E5A00D"
             font.pixelSize: 24
-            text: !page.p ? "" : page.local ? "Fichier local" : !page.transcode ? "Direct" : page.burn ? "Sous-titres incrustés" : "Transcodage"
+            text: !page.p ? "" : page.local ? "Fichier local" : !page.transcode ? "Direct" : "Transcodage"
         }
         Rectangle {
             id: bar
