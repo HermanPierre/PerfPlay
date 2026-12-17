@@ -17,7 +17,9 @@ Item {
     property Item prev: null        // typed Item: becomes null if that delegate is destroyed meanwhile
     property string message: ""
     property bool busy: false
-    property int dlAt: -1           // index of "Télécharger sur la Freebox" still waiting for its size
+    property int dlAt: -1           // index of the Freebox download line, -1 when there is none
+    property string dlState: ""     // Disk.status(): "", "ready", "NN %", "error"
+    property real dlBytes: 0
     property int gen: 0             // bumped on open/close: late answers of a closed menu are dropped
 
     visible: false
@@ -35,6 +37,7 @@ Item {
 
     function open(e, extra) {
         dlAt = -1;
+        dlState = "";
         var a = [], off = Number(e.viewOffset) || 0, seen = Number(e.viewCount) > 0;
         var leaves = Number(e.leafCount) || 0, viewed = Number(e.viewedLeafCount) || 0;
         if (e.type === "movie" || e.type === "episode") {
@@ -49,10 +52,10 @@ Item {
                 a.push({ label: "Aller à la série", run: function () { go("pages/ShowPage.qml", e.grandparentRatingKey); } });
             if (showInfo) a.push({ label: "Infos", run: function () { go("pages/DetailPage.qml", e.ratingKey); } });
             if (DiskRef.get() && DiskRef.get().available) {
-                var b = mediaBytes(e);
+                dlBytes = mediaBytes(e);
+                dlState = Plex.downloadPath(e.ratingKey) ? "ready" : "";
                 dlAt = a.length;
-                a.push({ label: "Télécharger sur la Freebox" + (b ? "  ·  " + DiskRef.get().sizeText(b) : ""), run: download });
-                if (b) dlAt = -1;
+                a.push({ label: DiskRef.get().label(dlState, dlBytes), run: download });
             }
         } else {
             a.push({ label: "Ouvrir", run: openShow });
@@ -72,19 +75,31 @@ Item {
         visible = true;
         list.currentIndex = 0;
         list.forceActiveFocus();
-        if (dlAt >= 0) sizeLater(e.ratingKey, dlAt);
+        if (dlAt >= 0 && dlState) refreshDl();
+        else if (dlAt >= 0 && !dlBytes) sizeLater(e.ratingKey);
     }
 
     // Home rows carry no file size: fetch it once the menu is up, then add it to the download label.
-    function sizeLater(key, at) {
+    function sizeLater(key) {
         var self = root, g = gen;
         Plex.metadata(key, function (err, m) {
             if (!self.alive || g !== self.gen || err || !self.mediaBytes(m)) return;
-            var a = self.actions.slice(), i = list.currentIndex;
-            a[at] = { label: a[at].label + "  ·  " + DiskRef.get().sizeText(self.mediaBytes(m)), run: a[at].run };
-            self.actions = a;
-            list.currentIndex = i;
+            self.dlBytes = self.mediaBytes(m);
+            self.setDl(self.dlState);
         });
+    }
+
+    // Download line in place (keeps the selection): state from the disk, progress refreshed by dlTimer.
+    function setDl(state) {
+        dlState = state;
+        var a = actions.slice(), i = list.currentIndex;
+        a[dlAt] = { label: DiskRef.get().label(state, dlBytes), run: a[dlAt].run };
+        actions = a;
+        list.currentIndex = i;
+    }
+    function refreshDl() {
+        var self = root, g = gen;
+        DiskRef.get().status(entry.ratingKey, function (st) { if (self.alive && g === self.gen) self.setDl(st); });
     }
 
     function close() {
@@ -122,12 +137,15 @@ Item {
         }));
     }
 
-    // Offline copy on the Freebox Server disk; the menu stays open with the outcome.
+    // Offline copy on the Freebox Server disk; the menu stays open and shows the progress. Once asked, the line
+    // leads to Téléchargements (progress, delete) instead of downloading again.
     function download() {
+        if (dlState) {
+            close();
+            return stack.push("pages/DownloadsPage.qml");
+        }
         Plex.metadata(entry.ratingKey, guarded(function (m) {
-            DiskRef.get().download(m, guarded(function () {
-                message = "Téléchargement lancé : Accueil > Téléchargements";
-            }));
+            DiskRef.get().download(m, guarded(function () { setDl("0 %"); }));
         }));
     }
 
@@ -155,6 +173,14 @@ Item {
             close();
         else if ((k === Qt.Key_Return || k === Qt.Key_Enter) && !busy && list.currentIndex >= 0)
             actions[list.currentIndex].run();
+    }
+
+    Timer {
+        id: dlTimer
+        interval: 2000
+        repeat: true
+        running: root.visible && root.dlAt >= 0 && /%$/.test(root.dlState)
+        onTriggered: root.refreshDl()
     }
 
     Rectangle {

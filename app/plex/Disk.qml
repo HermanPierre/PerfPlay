@@ -13,6 +13,7 @@ QtObject {
     property var client: null
     property string root: ""        // base64 path of the PerfPlay folder, "" until ensure() succeeded
     property var waiting: []
+    property var tried: ({})        // folders from before the [tag] already looked up on Plex this session
     readonly property bool available: typeof Shell !== "undefined"
 
     function fail(cb) {
@@ -150,7 +151,20 @@ QtObject {
                              info: !busy ? "" : t.status === "error" ? "Erreur (" + (t.error || "?") + ")"
                                  : Math.floor((t.rx_pct || 0) / 100) + " %" };
                 });
-                if (JSON.stringify(tags) !== JSON.stringify(Plex.state().downloads)) Plex.setDownloads(tags);
+                var old = Plex.state().downloads, here = {};
+                (files || []).forEach(function (f) { here[bare(f.path)] = true; });
+                for (var k in old) if (!tags[k] && here[bare(old[k])]) tags[k] = old[k];   // folders linked by name below
+                if (JSON.stringify(tags) !== JSON.stringify(old)) Plex.setDownloads(tags);
+                out.forEach(function (x) {
+                    if (x.tag || tried[x.path]) return;
+                    tried[x.path] = true;
+                    Plex.findEpisode(x.name, function (e, rk) {
+                        var map = Plex.state().downloads, t = Plex.downloadTag(rk);
+                        if (!t || map[t]) return;
+                        map[t] = x.path;
+                        Plex.setDownloads(map);
+                    });
+                });
                 // Ready titles: size = their files (one small listing each, LAN only).
                 var left = out.length + 1, settle = function () { if (--left === 0) cb(null, out); };
                 out.forEach(function (x) {
@@ -217,17 +231,32 @@ QtObject {
         });
     }
 
+    // cb(state) of Plex item rk on the disk: "" not there, "ready", "NN %" downloading, "error".
+    function status(rk, cb) {
+        var path = available ? Plex.downloadPath(rk) : "";
+        if (!path) return cb("");
+        ensure(function (err) {
+            if (err) return cb("ready");
+            client.downloads.read().then(function (t) {
+                var x = (t || []).filter(function (x) { return x.download_dir && bare(x.download_dir) === bare(path); })[0];
+                cb(!x || x.status === "done" ? "ready" : x.status === "error" ? "error" : Math.floor((x.rx_pct || 0) / 100) + " %");
+            }, function () { cb("ready"); });
+        });
+    }
+
+    // Menu/button text for a status() state; bytes = file size for the "download" offer.
+    function label(state, bytes) {
+        return state === "ready" ? "Téléchargé sur la Freebox"
+             : state === "error" ? "Échec du téléchargement : voir Téléchargements"
+             : state ? "Téléchargement en cours : " + state
+             : "Télécharger sur la Freebox" + (bytes ? "  ·  " + sizeText(bytes) : "");
+    }
+
     // cb([urls]) of Plex item rk's offline copy once fully downloaded, [] otherwise (the caller plays from Plex).
     function localFor(rk, cb) {
-        var path = available ? Plex.downloadPath(rk) : "";
-        if (!path) return cb([]);
-        ensure(function (err) {
-            if (err) return cb([]);
-            client.downloads.read().then(function (t) {
-                if ((t || []).some(function (x) { return x.download_dir && bare(x.download_dir) === bare(path) && x.status !== "done"; }))
-                    return cb([]);
-                urls(path, function (e, u) { cb(e ? [] : u); });
-            }, function () { cb([]); });
+        status(rk, function (st) {
+            if (st !== "ready") return cb([]);
+            urls(Plex.downloadPath(rk), function (e, u) { cb(e ? [] : u); });
         });
     }
 }

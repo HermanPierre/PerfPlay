@@ -15,6 +15,7 @@ FocusScope {
     property string message: ""
     property var retry: null
     property string picker: ""      // "", "audio" or "subs"
+    property string dlState: ""     // Disk.status() of this item: "", "ready", "NN %", "error"
     property bool fromShow: false   // pushed by ShowPage: "Saisons et épisodes" just goes back to it
 
     anchors.fill: parent
@@ -38,7 +39,9 @@ FocusScope {
             item = m;
             message = "";
             retry = null;
+            dlState = Plex.downloadPath(m.ratingKey) ? "ready" : "";
             refresh();
+            if (dlState && DiskRef.get()) refreshDl();
             buttons.currentIndex = 0;
             buttons.forceActiveFocus();
             Plex.applyShowTracks(m, function (e2, changed) {   // same languages as the last episode of this show
@@ -73,19 +76,26 @@ FocusScope {
     }
     function trackName(s) { return s.displayTitle || s.language || s.codec || "?"; }
 
+    // Like the green menu: download, then the button shows the progress and leads to Téléchargements.
     function download() {
-        if (Plex.downloadPath(item.ratingKey)) {
-            message = "Déjà sur la Freebox : Accueil > Téléchargements";
-            return;
-        }
+        if (dlState)
+            return stack.push("pages/DownloadsPage.qml");
         var self = page, it = item;
         message = "Envoi à la Freebox…";
         DiskRef.get().download(it, function (err) {
             if (!self.alive) return;
             if (err) return self.fail(err, self.download);
-            self.message = "Téléchargement lancé : Accueil > Téléchargements";
-            if (self.item === it) self.refresh();
+            self.message = "";
+            if (self.item === it) self.setDl("0 %");
         });
+    }
+    function setDl(state) {
+        dlState = state;
+        refresh();
+    }
+    function refreshDl() {
+        var self = page, it = item;
+        DiskRef.get().status(it.ratingKey, function (st) { if (self.alive && self.item === it) self.setDl(st); });
     }
 
     function refresh() {
@@ -97,8 +107,7 @@ FocusScope {
         if (streams(3).length) buttonModel.append({ act: "subs", label: "Sous-titres : " + (s ? trackName(s) : "Aucun") });
         if (item.type === "episode" && item.grandparentRatingKey) buttonModel.append({ act: "show", label: "Saisons et épisodes" });
         if (DiskRef.get() && DiskRef.get().available && part.key)
-            buttonModel.append({ act: "download", label: Plex.downloadPath(item.ratingKey) ? "Sur la Freebox"
-                : "Télécharger sur la Freebox" + (part.size ? "  ·  " + DiskRef.get().sizeText(Number(part.size)) : "") });
+            buttonModel.append({ act: "download", label: DiskRef.get().label(dlState, Number(part.size) || 0) });
         buttons.currentIndex = Math.min(Math.max(i, 0), buttonModel.count - 1);
     }
 
@@ -164,6 +173,13 @@ FocusScope {
             stack.push("pages/ShowPage.qml", { ratingKey: String(item.grandparentRatingKey), seasonKey: String(item.parentRatingKey || "") });
         else if (act)
             stack.push("pages/PlayerPage.qml", { item: item, offsetMs: act === "resume" ? parseInt(item.viewOffset) : 0 });
+    }
+
+    Timer {   // download progress on the button, only while the page is shown
+        interval: 2000
+        repeat: true
+        running: page.visible && /%$/.test(page.dlState)
+        onTriggered: page.refreshDl()
     }
 
     Image {

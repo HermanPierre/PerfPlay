@@ -441,6 +441,10 @@ FocusScope {
         onTriggered: if (page.imgWait <= 0 || ++ticks >= 25) {   // shortcut: 2.5 s cap so one slow poster never blocks Home
             page.ready = true;
             stop();
+            // Background sync of the Freebox copies once Home is shown, so menus know what is downloaded. Only for
+            // users of the feature: the first Freebox OS access shows an authorization prompt on the TV.
+            if (DiskRef.get() && DiskRef.get().available && Object.keys(Plex.state().downloads).length)
+                DiskRef.get().list(function () {});
         }
     }
     Rectangle {
