@@ -43,7 +43,7 @@ QtObject {
                 authz = new FreeboxOSAuth.Client({ app_token: ret.id, http_transaction_factory: Http.Transaction.debug_factory });
                 var c = new FreeboxOS.Client({ base_url: "http://mafreebox.freebox.fr/api/v4", suffix: "",
                                                http_transaction_factory: authz.http_transaction_factory });
-                c.add("downloads");
+                c.add("downloads", { suffix: "/" });   // GET /downloads needs the slash (404 without); sub-resources keep theirs
                 c.downloads.add("config", { suffix: "/" });
                 c.downloads.add("add", { "content-type": "application/x-www-form-urlencoded" });   // last: replaces .add (rest.js)
                 c.add("fs");
