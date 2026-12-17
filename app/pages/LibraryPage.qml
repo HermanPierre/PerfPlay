@@ -12,6 +12,24 @@ FocusScope {
     property bool busy: false
     property int total: -1      // totalSize, -1 until the first page
     property string status: ""
+    property int gen: 0         // bumped by every sort/filter change: answers of an older one are dropped
+
+    // Library kind, learnt from the first item (Home passes only key and title): shows have no duration sort nor decade.
+    property string kind: ""
+    property string sortField: "titleSort"
+    property string sortDir: "asc"
+    property var filter: ({ name: "", value: "", label: "Tous" })
+    property string popup: ""   // "" | sort | filter | genre | decade
+    property var popupModel: []
+
+    readonly property var sorts: [
+        { field: "titleSort", label: "Titre", dir: "asc" },
+        { field: "addedAt", label: "Date d'ajout", dir: "desc" },
+        { field: "year", label: "Année", dir: "desc" },
+        { field: "originallyAvailableAt", label: "Date de sortie", dir: "desc" },
+        { field: "rating", label: "Note", dir: "desc" },
+        { field: "duration", label: "Durée", dir: "desc", moviesOnly: true }
+    ]
 
     anchors.fill: parent
     Component.onDestruction: alive = false
@@ -19,15 +37,31 @@ FocusScope {
 
     ListModel { id: items }
 
+    function sortLabel() {
+        for (var i = 0; i < sorts.length; ++i)
+            if (sorts[i].field === sortField)
+                return sorts[i].label + (sortDir === "asc" ? " (croissant)" : " (décroissant)");
+        return "";
+    }
+
+    function query() {
+        var f = {};
+        if (filter.name === "unwatched" || filter.name === "inProgress")
+            f[filter.name] = true;
+        else if (filter.name)
+            f[filter.name] = filter.value;
+        return { type: kind || undefined, sort: sortField + ":" + sortDir, filters: f };
+    }
+
     // One request in flight at most, starting at the loaded count: a page is never requested twice.
     function more() {
         if (busy || (total >= 0 && items.count >= total))
             return;
-        var self = page;   // after destruction, context lookups (alive, page) throw ReferenceError
+        var self = page, g = gen;   // after destruction, context lookups (alive, page) throw ReferenceError
         busy = true;
         status = items.count ? "" : "Chargement…";
         Plex.sectionItems(sectionKey, items.count, 50, function (err, res) {
-            if (!self.alive)
+            if (!self.alive || g !== self.gen)
                 return;
             if (err) {
                 busy = false;
@@ -36,13 +70,26 @@ FocusScope {
             }
             status = "";
             var list = (res && res.items) || [];
+            if (!kind && list.length)
+                kind = String(list[0].type) === "show" ? "show" : "movie";
             for (var i = 0; i < list.length; ++i) {
                 var m = list[i];
                 items.append({ ratingKey: String(m.ratingKey), type: String(m.type), title: String(m.title || ""), thumb: String(m.thumb || "") });
             }
             total = list.length ? Math.max(parseInt(res.totalSize, 10) || 0, items.count) : items.count;
+            if (!items.count)
+                status = filter.name ? "Aucun élément ne correspond à ce filtre" : "Bibliothèque vide";
             busy = false;   // only now: appending moves currentIndex, which calls more()
-        });
+        }, query());
+    }
+
+    function reload() {
+        gen++;
+        busy = false;
+        total = -1;
+        items.clear();
+        grid.currentIndex = 0;
+        more();
     }
 
     function open(e) {
@@ -52,38 +99,147 @@ FocusScope {
             stack.push("pages/ShowPage.qml", { ratingKey: e.ratingKey });
     }
 
+    function openPopup(which) {
+        var list = [], cur = 0, i;
+        if (which === "sort") {
+            for (i = 0; i < sorts.length; ++i)
+                if (!(sorts[i].moviesOnly && kind === "show")) {
+                    if (sorts[i].field === sortField)
+                        cur = list.length;
+                    list.push({ label: sorts[i].label, field: sorts[i].field, dir: sorts[i].dir });
+                }
+        } else if (which === "filter") {
+            list = [{ label: "Tous", name: "" }, { label: "Non vus", name: "unwatched" }, { label: "En cours", name: "inProgress" },
+                    { label: "Genre…", name: "genre" }];
+            if (kind !== "show")
+                list.push({ label: "Décennie…", name: "decade" });
+            for (i = 0; i < list.length; ++i)
+                if (list[i].name === filter.name)
+                    cur = i;
+        }
+        popupModel = list;
+        popup = which;
+        popupList.currentIndex = cur;
+        popupList.forceActiveFocus();
+    }
+
+    // Genre and decade values come from the server.
+    function openValues(field) {
+        var self = page, g = gen;
+        popupModel = [{ label: "Chargement…", value: "" }];
+        popup = field;
+        popupList.currentIndex = 0;
+        popupList.forceActiveFocus();
+        Plex.filterValues(sectionKey, field, kind, function (err, vals) {
+            if (!self.alive || g !== self.gen || popup !== field)
+                return;
+            vals = err ? [] : vals || [];
+            popupModel = vals.length ? vals.map(function (v) { return { label: v.title, value: v.key }; })
+                : [{ label: err ? "Impossible de charger la liste" : "Aucune valeur", value: "" }];
+            for (var i = 0; i < vals.length; ++i)
+                if (filter.name === field && vals[i].key === filter.value)
+                    popupList.currentIndex = i;
+        });
+    }
+
+    function closePopup() {
+        popup = "";
+        bar.forceActiveFocus();
+    }
+
+    function choose(e) {
+        if (!e)
+            return;
+        if (popup === "sort") {
+            if (e.field === sortField)
+                sortDir = sortDir === "asc" ? "desc" : "asc";   // same sort again flips the direction
+            else {
+                sortField = e.field;
+                sortDir = e.dir;
+            }
+        } else if (popup === "filter") {
+            if (e.name === "genre" || e.name === "decade")
+                return openValues(e.name);
+            filter = { name: e.name, value: "", label: e.label };
+        } else {
+            if (!e.value)
+                return;
+            filter = { name: popup, value: e.value, label: e.label };
+        }
+        closePopup();
+        reload();
+    }
+
     Keys.onReturnPressed: {
-        if (status !== "" && !busy)
+        if (status !== "" && !busy && items.count === 0 && status.indexOf("OK") >= 0)
             more();
-        else if (grid.currentIndex >= 0)
+        else if (grid.activeFocus && grid.currentIndex >= 0)
             open(items.get(grid.currentIndex));
+    }
+
+    // Title + Trier / Filtrer buttons. Up from the grid's first row lands here, Down goes back to the grid.
+    FocusScope {
+        id: bar
+        anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 60; rightMargin: 40 }
+        height: 90
+        property int sel: 0
+
+        Keys.onLeftPressed: sel = 0
+        Keys.onRightPressed: sel = 1
+        Keys.onDownPressed: if (items.count) grid.forceActiveFocus()
+        Keys.onReturnPressed: page.openPopup(sel === 0 ? "sort" : "filter")
+
+        Text {
+            anchors { left: parent.left; right: buttons.left; rightMargin: 20; verticalCenter: parent.verticalCenter }
+            text: page.title + (page.total >= 0 ? " — " + page.total + (page.total > 1 ? " éléments" : " élément") : "")
+            elide: Text.ElideRight
+            color: "white"
+            font.pixelSize: 30
+            font.bold: true
+        }
+        Row {
+            id: buttons
+            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+            spacing: 16
+            Repeater {
+                model: 2
+                Rectangle {
+                    property bool hot: bar.activeFocus && bar.sel === index
+                    width: label.width + 40
+                    height: 52
+                    radius: 6
+                    color: hot ? "#E5A00D" : "#3A3A40"
+                    Text {
+                        id: label
+                        anchors.centerIn: parent
+                        text: index === 0 ? "Trier : " + page.sortLabel() : "Filtrer : " + page.filter.label
+                        color: parent.hot ? "black" : "white"
+                        font.pixelSize: 22
+                    }
+                }
+            }
+        }
     }
 
     GridView {
         id: grid
-        anchors.fill: parent
-        anchors.leftMargin: 60
-        anchors.rightMargin: 20
+        anchors { left: parent.left; right: parent.right; top: bar.bottom; bottom: parent.bottom; leftMargin: 60; rightMargin: 20 }
         focus: true
         model: items
         cellWidth: 200
         cellHeight: 300
         highlightRangeMode: GridView.ApplyRange
-        preferredHighlightBegin: 90
-        preferredHighlightEnd: 690
-        highlightMoveDuration: 100
+        preferredHighlightBegin: 0
+        preferredHighlightEnd: height - cellHeight
+        highlightMoveDuration: 0
         boundsBehavior: Flickable.StopAtBounds
         onCurrentIndexChanged: if (currentIndex >= items.count - 12) page.more()   // within 2 rows of 6
 
-        header: Text {
-            width: grid.width - 40
-            height: 90
-            verticalAlignment: Text.AlignVCenter
-            text: page.title + (page.total >= 0 ? " — " + page.total + (page.total > 1 ? " éléments" : " élément") : "")
-            elide: Text.ElideRight
-            color: "white"
-            font.pixelSize: 32
-            font.bold: true
+        Keys.onUpPressed: {
+            if (currentIndex < Math.max(1, Math.floor(width / cellWidth)))
+                bar.forceActiveFocus();
+            else
+                event.accepted = false;
         }
 
         delegate: Poster {
@@ -101,7 +257,7 @@ FocusScope {
         width: msg.width + 48
         height: 56
         radius: 6
-        color: "#e0202028"
+        color: "#202028"
 
         Text {
             id: msg
@@ -109,6 +265,58 @@ FocusScope {
             text: page.status
             color: "#E5A00D"
             font.pixelSize: 24
+        }
+    }
+
+    // Sort, filter, genre or decade choices. Back closes it (genre/decade go back to the filter list).
+    Rectangle {
+        visible: page.popup !== ""
+        anchors { right: parent.right; top: bar.bottom; rightMargin: 40 }
+        width: 420
+        height: Math.min(popupList.count, 8) * 56 + 32
+        color: "#1A1A20"
+        border.color: "#3A3A40"
+        border.width: 2
+
+        ListView {
+            id: popupList
+            anchors.fill: parent
+            anchors.margins: 16
+            model: page.popupModel
+            interactive: false
+            keyNavigationEnabled: true
+            clip: true
+            highlightMoveDuration: 0
+            onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+            delegate: Rectangle {
+                id: row
+                property bool current: page.popup === "sort" ? modelData.field === page.sortField
+                    : page.popup === "filter" ? modelData.name === page.filter.name
+                    : page.filter.name === page.popup && modelData.value === page.filter.value
+                width: popupList.width
+                height: 56
+                color: row.ListView.isCurrentItem ? "#E5A00D" : "#1A1A20"
+                Text {
+                    x: 16
+                    width: parent.width - 32
+                    anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideRight
+                    font.pixelSize: 24
+                    font.bold: row.current
+                    color: row.ListView.isCurrentItem ? "black" : row.current ? "#E5A00D" : "white"
+                    text: modelData.label
+                }
+            }
+            Keys.onReturnPressed: page.choose(page.popupModel[currentIndex])
+            Keys.onPressed: {
+                if (event.key === Qt.Key_Back || event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace) {
+                    event.accepted = true;
+                    if (page.popup === "genre" || page.popup === "decade")
+                        page.openPopup("filter");
+                    else
+                        page.closePopup();
+                }
+            }
         }
     }
 }

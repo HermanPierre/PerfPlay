@@ -238,12 +238,28 @@ function sections(cb) {
     }));
 }
 
-function sectionItems(key, start, size, cb) {
-    pms("GET", "/library/sections/" + key + "/all",
-        { sort: "titleSort", "X-Plex-Container-Start": start, "X-Plex-Container-Size": size },
+// opts (optional): {type: "movie"|"show", sort: "addedAt:desc", filters: {unwatched, inProgress, genre, decade}}
+// Param names per docs/plex-library-filters.md: shows use their own unwatched/in-progress fields, no decade.
+function sectionItems(key, start, size, cb, opts) {
+    opts = opts || {};
+    var show = opts.type === "show", f = opts.filters || {};
+    var params = { type: opts.type ? (show ? 2 : 1) : undefined, sort: opts.sort || "titleSort",
+        "X-Plex-Container-Start": start, "X-Plex-Container-Size": size };
+    if (f.unwatched) params[show ? "unwatchedLeaves" : "unwatched"] = 1;
+    if (f.inProgress) params[show ? "episode.inProgress" : "inProgress"] = 1;
+    if (f.genre) params.genre = f.genre;
+    if (f.decade && !show) params.decade = f.decade;
+    pms("GET", "/library/sections/" + key + "/all", params,
         mc(cb, function (c) {
             return { items: c.Metadata || [], totalSize: parseInt(c.totalSize || c.size || 0, 10) || 0 };
         }));
+}
+
+// field "genre" | "decade" → [{key, title}] for the filter menus (decade: movies only)
+function filterValues(sectionKey, field, type, cb) {
+    pms("GET", "/library/sections/" + sectionKey + "/" + field, { type: type === "show" ? 2 : 1 }, mc(cb, function (c) {
+        return (c.Directory || []).map(function (d) { return { key: String(d.key), title: String(d.title || d.key) }; });
+    }));
 }
 
 function continueWatching(cb) {
