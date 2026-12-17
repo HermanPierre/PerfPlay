@@ -257,3 +257,19 @@ The user could not find the libraries: the "Bibliothèques" row ends up at the b
   per movie or show library (other types hidden), tile = library title big + "Films" / "Séries". OK opens LibraryPage.
 - LibraryPage: the full content of the library in a grid (movies → DetailPage, shows → ShowPage), header
   "TITLE — N éléments", with the sort/filter bar of v1.1. Paging, instant scroll, no animation.
+
+### File info (perf owns DetailPage)
+- DetailPage gets a button "Infos du fichier" (last in the button list). OK opens a full-page opaque panel
+  (no animation); Back closes the panel only (accept the key). Up/Down scrolls (instant, no flick animation).
+- Content, from the metadata already loaded (`Media[]`, `Part[]`, `Stream[]`), no extra request:
+  - Fichier : file name (last segment of `Part.file`), full path, size in Go (`Part.size`), container, duration,
+    overall bitrate (`Media.bitrate` kb/s). Several versions (`Media[]`): one block per version.
+  - Vidéo : codec, profile, level, resolution, bit depth, frame rate, HDR / colour info when present
+    (`colorTrc`, `DOVIPresent`), bitrate.
+  - Audio : one line per track: language, codec, channels (`audioChannelLayout` or channels), bitrate,
+    "par défaut" / "sélectionnée".
+  - Sous-titres : one line per track: language, codec (srt, ass, pgs…), "forcé", "externe" (`key` present), "sélectionnée".
+  - Lecture sur la Freebox : "Lecture directe" or "Transcodage" with the reason, from the same rules as
+    `Plex.canDirectPlay` (e.g. "HEVC non décodé par la box", "piste audio non première", "sous-titres incrustés").
+    If api adds a helper `Plex.directPlayReason(item)` returning "" or a French reason, use it.
+- Missing fields are skipped, never shown as "undefined".
