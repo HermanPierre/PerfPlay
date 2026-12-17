@@ -257,3 +257,12 @@ The user could not find the libraries: the "Bibliothèques" row ends up at the b
   per movie or show library (other types hidden), tile = library title big + "Films" / "Séries". OK opens LibraryPage.
 - LibraryPage: the full content of the library in a grid (movies → DetailPage, shows → ShowPage), header
   "TITLE — N éléments", with the sort/filter bar of v1.1. Paging, instant scroll, no animation.
+
+### Done by the lead (commit 0e921c8), player owner: keep it, do not rewrite
+- PlayerPage: in-player menu Audio / Sous-titres / Qualité (green, yellow or T), quality cap through
+  `Plex.playback(item, {maxVideoBitrate})` (kb/s, forces a transcode, < 8000 → 720p).
+- Transcodes start with **http** (HLS fails on the box); fallback order is now direct → http → hls.
+- MediaPlayer errors are debounced 400 ms: one failure posts several errors, the late ones used to kill the
+  next mode and show "Impossible de lire cette vidéo" although the video could play.
+- Holding Left/Right accelerates the seek (10 s, then 30×, 90×, 240×, 600×, 1200× real time).
+- Player owner in wave 2: perf audit, 1227×685 check, nothing else.
