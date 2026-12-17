@@ -50,8 +50,11 @@ FocusScope {
                 self.message = "";
                 self.stack.push("pages/PlayerPage.qml", { item: it, localUrls: urls });
             };
-            if (!rk) return push({ title: name, type: "local" });
-            Plex.metadata(rk, function (e, m) { push(!e && m && m.ratingKey ? m : { title: name, type: "local" }); });
+            var open = function (key) {
+                if (!key) return push({ title: name, type: "local" });
+                Plex.metadata(key, function (e, m) { push(!e && m && m.ratingKey ? m : { title: name, type: "local" }); });
+            };
+            if (rk) open(rk); else Plex.findEpisode(name, function (e, key) { open(key); });   // folder from before the [tag]
         });
     }
 

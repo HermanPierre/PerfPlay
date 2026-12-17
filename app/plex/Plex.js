@@ -380,6 +380,25 @@ function search(query, cb) {
     }));
 }
 
+// Offline copy downloaded before folders carried their [tag] ("Show - S01E02 - Title", see Disk.title()):
+// cb(err, episode ratingKey on the current server, or "").
+function findEpisode(name, cb) {
+    var m = String(name || "").match(/^(.*) - S(\d+)E(\d+) - /), clean = function (t) { return String(t || "").replace(/[\/\\:*?"<>|]/g, " ").trim(); };
+    if (!m) return cb(null, "");
+    search(m[1], function (err, list) {
+        var show = (list || []).filter(function (x) { return x.type === "show" && clean(x.title) === m[1]; })[0];
+        if (err || !show) return cb(err, "");
+        children(show.ratingKey, function (e2, seasons) {
+            var se = (seasons || []).filter(function (x) { return +x.index === +m[2]; })[0];
+            if (e2 || !se) return cb(e2, "");
+            children(se.ratingKey, function (e3, eps) {
+                var ep = (eps || []).filter(function (x) { return +x.index === +m[3]; })[0];
+                cb(e3, ep ? String(ep.ratingKey) : "");
+            });
+        });
+    });
+}
+
 function imageUrl(path, w, h) {
     if (!path || !server || !server.uri) return "";
     return server.uri + "/photo/:/transcode?" + qs({ width: Math.round(w), height: Math.round(h), minSize: 1,
