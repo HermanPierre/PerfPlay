@@ -266,3 +266,57 @@ The user could not find the libraries: the "Bibliothèques" row ends up at the b
   next mode and show "Impossible de lire cette vidéo" although the video could play.
 - Holding Left/Right accelerates the seek (10 s, then 30×, 90×, 240×, 600×, 1200× real time).
 - Player owner in wave 2: perf audit, 1227×685 check, nothing else.
+
+## v1.3 (wave 2): item menu on the green key, like Plex Web
+
+Green (`Key_Menu`, keyboard `M`) on a focused movie, episode, show or season (Home rows, Library grid,
+ShowPage seasons/episodes, DetailPage) opens a menu of actions. On a library tile or with nothing focused,
+Home keeps its own menu.
+
+### Owners
+| File | Owner |
+| --- | --- |
+| `app/components/ItemMenu.qml` (+ add `ItemMenu 1.0 ItemMenu.qml` to `app/components/qmldir`) | actions |
+| Wiring in HomePage / LibraryPage / ShowPage + DetailPage | profiles / library / perf |
+
+### Plex.js additions (api)
+```
+markWatched(ratingKey, cb)          // GET /:/scrobble?key=K&identifier=com.plexapp.plugins.library (show/season: all episodes)
+markUnwatched(ratingKey, cb)        // GET /:/unscrobble?key=K&identifier=com.plexapp.plugins.library
+removeFromContinue(ratingKey, cb)   // PUT /actions/removeFromContinueWatching?ratingKey=K
+refreshMetadata(ratingKey, cb)      // PUT /library/metadata/K/refresh
+```
+fakeplex: the four endpoints; scrobble sets viewCount=1 and viewOffset=0 (show/season: every episode),
+unscrobble clears both, removeFromContinue drops the item from the continue hub.
+
+### ItemMenu.qml API (actions) — page owners code against exactly this
+```
+ItemMenu {
+    id: itemMenu
+    anchors.fill: parent            // overlay; draws an opaque centered panel, no dimming layer, no animation
+    stack: page.stack
+    showInfo: true                  // false on DetailPage (no "Infos" entry there)
+    onChanged: page.refreshAfter(ratingKey, action)   // signal changed(string ratingKey, string action), after success
+}
+itemMenu.open(entry, extra)         // entry: {ratingKey, type, title, viewCount, viewOffset, duration,
+                                    //   leafCount, viewedLeafCount, grandparentRatingKey, inContinue}
+                                    // extra: optional [{label, run}] appended at the end (Home: "Changer de profil",
+                                    //   "Se déconnecter"). open() takes focus; Back or green closes it and gives focus
+                                    //   back to the item that had it; OK runs the action, then closes.
+```
+Actions by type (French labels, only those that apply):
+- movie / episode: "Reprendre à h:mm:ss" (viewOffset > 0) or "Lire"; "Lire depuis le début" (viewOffset > 0) — both
+  fetch `Plex.metadata` then push PlayerPage {item, offsetMs}; "Marquer comme vu" (not watched, or in progress);
+  "Marquer comme non vu" (viewCount > 0 or viewOffset > 0); "Retirer de « Reprendre »" (viewOffset > 0 or inContinue);
+  "Aller à la série" (episode, grandparentRatingKey → ShowPage); "Infos" (showInfo, → DetailPage);
+  "Actualiser les métadonnées".
+- show / season: "Ouvrir" (→ ShowPage, for a season the show page); "Marquer comme vu" (viewedLeafCount < leafCount);
+  "Marquer comme non vu" (viewedLeafCount > 0); "Actualiser les métadonnées".
+- Errors: one line of red text in the panel, menu stays open. Success: `changed(ratingKey, action)` then close.
+
+### Page wiring (page owners)
+- Entries must carry the fields above (map them from the Plex JSON where the page builds its model).
+- After `changed`: Home reloads "Reprendre" and the row of the item; Library updates that entry in place;
+  ShowPage reloads the current season; DetailPage reloads its metadata.
+- Watched mark on posters/episode rows (small orange corner when unwatched, like Plex) is allowed if it costs
+  one Rectangle per delegate at most.
