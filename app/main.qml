@@ -45,6 +45,16 @@ Application {
         focus: true
     }
 
+    // shortcut: temporary on-box display diagnostic, remove once the TV shows the app
+    Timer {
+        interval: 5000; repeat: true; running: true
+        onTriggered: {
+            var p = stack.current;
+            console.log("DIAG win", app.width, app.height, app.visible, app.visibility, "active", app.active,
+                "| page", p ? p.width + "x" + p.height : "none", p ? p.visible : "", p ? p.phase : "", "code", p ? p.code : "");
+        }
+    }
+
     Component.onCompleted: {
         var s = store.load();
         Plex.init({
