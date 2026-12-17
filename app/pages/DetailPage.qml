@@ -14,7 +14,6 @@ FocusScope {
     property string message: ""
     property var retry: null
     property string picker: ""      // "", "audio" or "subs"
-    property bool burn: false
     property bool fromShow: false   // pushed by ShowPage: "Saisons et épisodes" just goes back to it
 
     anchors.fill: parent
@@ -82,7 +81,6 @@ FocusScope {
         if (streams(3).length) buttonModel.append({ act: "subs", label: "Sous-titres : " + (s ? trackName(s) : "Aucun") });
         if (item.type === "episode" && item.grandparentRatingKey) buttonModel.append({ act: "show", label: "Saisons et épisodes" });
         buttons.currentIndex = Math.min(Math.max(i, 0), buttonModel.count - 1);
-        burn = !!s;
     }
 
     function openPicker(kind) {
@@ -201,11 +199,6 @@ FocusScope {
             keyNavigationEnabled: true   // defaults to interactive: Up/Down would not move between buttons
             model: ListModel { id: buttonModel }
             delegate: rowDelegate
-        }
-        Text {
-            visible: burn
-            text: "Sous-titres incrustés par le serveur"
-            color: "#B0B0B8"; font.pixelSize: 22
         }
         Text {
             visible: message !== ""
