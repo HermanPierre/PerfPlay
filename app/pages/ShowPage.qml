@@ -1,5 +1,6 @@
 import QtQuick 2.7
 import "../plex/Plex.js" as Plex
+import "../components"
 
 // Show: seasons on the left, episodes of the current season on the right (fetched per season, cached).
 FocusScope {
@@ -19,8 +20,19 @@ FocusScope {
     Component.onCompleted: load()
     Component.onDestruction: alive = false
 
-    // Back from DetailPage/PlayerPage: progress may have changed.
-    function activated() { loadSeason(true); }
+    // Back from DetailPage/PlayerPage or after an item menu action: watched state may have changed.
+    function activated() { refreshAfter(); }
+
+    // Seasons first (their viewedLeafCount feeds the menu), then the current season;
+    // in sequence because loadSeason drops answers whose season object was replaced.
+    function refreshAfter() {
+        var self = page;
+        Plex.children(ratingKey, function (err, list) {
+            if (!self.alive) return;
+            if (!err && list && list.length === seasons.length) seasons = list;
+            loadSeason(true);
+        });
+    }
 
     function fail(err, again) {
         message = "Impossible de charger (" + err + ").\nOK = réessayer";
@@ -103,6 +115,13 @@ FocusScope {
             stack.push("pages/DetailPage.qml", { ratingKey: episodes[episodeList.currentIndex].ratingKey });
         }
     }
+    Keys.onPressed: {
+        if (event.key !== Qt.Key_Menu && event.key !== Qt.Key_M) return;
+        var m = seasonList.activeFocus ? seasons[seasonList.currentIndex]
+              : episodeList.activeFocus ? episodes[episodeList.currentIndex] : null;
+        if (m) itemMenu.open(m);    // raw Metadata carries every entry field (+ parentRatingKey)
+        event.accepted = true;
+    }
     Keys.onLeftPressed: if (multi) seasonList.forceActiveFocus()
     Keys.onRightPressed: if (episodeModel.count) episodeList.forceActiveFocus()
 
@@ -119,7 +138,8 @@ FocusScope {
         spacing: 6
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        highlightMoveDuration: 150
+        highlightMoveDuration: 0
+        highlightResizeDuration: 0
         model: ListModel { id: seasonModel }
         onCurrentIndexChanged: loadSeason(false)
         delegate: Rectangle {
@@ -141,7 +161,8 @@ FocusScope {
         clip: true
         cacheBuffer: 400
         boundsBehavior: Flickable.StopAtBounds
-        highlightMoveDuration: 150
+        highlightMoveDuration: 0
+        highlightResizeDuration: 0
         model: ListModel { id: episodeModel }
         delegate: Rectangle {
             id: row
@@ -170,7 +191,7 @@ FocusScope {
         visible: message !== ""
         anchors.centerIn: episodeList
         width: msg.width + 60; height: msg.height + 40; radius: 8
-        color: "#E0202026"
+        color: "#202026"
         Text {
             id: msg
             anchors.centerIn: parent
@@ -178,5 +199,12 @@ FocusScope {
             text: message; color: "white"; font.pixelSize: 26
             horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
         }
+    }
+
+    ItemMenu {
+        id: itemMenu
+        anchors.fill: parent
+        stack: page.stack
+        onChanged: page.refreshAfter()
     }
 }

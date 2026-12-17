@@ -1,0 +1,170 @@
+import QtQuick 2.7
+import QtQuick.Window 2.2
+import "../plex/Plex.js" as Plex
+
+// Green-key actions on a movie, episode, show or season (contract v1.3). Hidden until open().
+Item {
+    id: root
+
+    property var stack
+    property bool showInfo: true
+    signal changed(string ratingKey, string action)
+
+    property bool alive: true
+    property var entry: ({})
+    property var actions: []
+    property Item prev: null        // typed Item: becomes null if that delegate is destroyed meanwhile
+    property string message: ""
+    property bool busy: false
+    property int gen: 0             // bumped on open/close: late answers of a closed menu are dropped
+
+    visible: false
+    Component.onDestruction: alive = false
+
+    function hms(ms) {
+        var s = Math.floor(ms / 1000), m = Math.floor(s / 60) % 60, r = s % 60;
+        return Math.floor(s / 3600) + ":" + (m < 10 ? "0" : "") + m + ":" + (r < 10 ? "0" : "") + r;
+    }
+
+    function open(e, extra) {
+        var a = [], off = Number(e.viewOffset) || 0, seen = Number(e.viewCount) > 0;
+        var leaves = Number(e.leafCount) || 0, viewed = Number(e.viewedLeafCount) || 0;
+        if (e.type === "movie" || e.type === "episode") {
+            a.push(off > 0 ? { label: "Reprendre à " + hms(off), run: function () { play(off); } }
+                           : { label: "Lire", run: function () { play(0); } });
+            if (off > 0) a.push({ label: "Lire depuis le début", run: function () { play(0); } });
+            if (!seen || off > 0) a.push({ label: "Marquer comme vu", run: function () { act("markWatched"); } });
+            if (seen || off > 0) a.push({ label: "Marquer comme non vu", run: function () { act("markUnwatched"); } });
+            if (off > 0 || e.inContinue)
+                a.push({ label: "Retirer de « Reprendre »", run: function () { act("removeFromContinue"); } });
+            if (e.type === "episode" && e.grandparentRatingKey)
+                a.push({ label: "Aller à la série", run: function () { go("pages/ShowPage.qml", e.grandparentRatingKey); } });
+            if (showInfo) a.push({ label: "Infos", run: function () { go("pages/DetailPage.qml", e.ratingKey); } });
+        } else {
+            a.push({ label: "Ouvrir", run: openShow });
+            if (viewed < leaves) a.push({ label: "Marquer comme vu", run: function () { act("markWatched"); } });
+            if (viewed > 0) a.push({ label: "Marquer comme non vu", run: function () { act("markUnwatched"); } });
+        }
+        a.push({ label: "Actualiser les métadonnées", run: function () { act("refreshMetadata"); } });
+        (extra || []).forEach(function (x) {
+            a.push({ label: x.label, run: function () { close(); x.run(); } });
+        });
+        entry = e;
+        actions = a;
+        message = "";
+        busy = false;
+        gen++;
+        prev = Window.activeFocusItem;
+        visible = true;
+        list.currentIndex = 0;
+        list.forceActiveFocus();
+    }
+
+    function close() {
+        gen++;
+        busy = false;
+        visible = false;
+        if (prev) prev.forceActiveFocus();
+        else if (parent) parent.forceActiveFocus();
+        prev = null;
+    }
+
+    // Close before pushing (also for extras): close() refocusing the old item would steal focus from the new page.
+    function go(url, key) {
+        close();
+        stack.push(url, { ratingKey: key });
+    }
+
+    // Runs fn(err, result) only if the menu is still alive and open for the same request.
+    function guarded(fn) {
+        var self = root, g = gen;
+        busy = true;
+        message = "Chargement…";
+        return function (err, res) {
+            if (!self.alive || g !== self.gen) return;
+            self.busy = false;
+            self.message = err ? String(err) : "";
+            if (!err) fn(res);
+        };
+    }
+
+    function play(offsetMs) {
+        Plex.metadata(entry.ratingKey, guarded(function (m) {
+            close();
+            stack.push("pages/PlayerPage.qml", { item: m, offsetMs: offsetMs });
+        }));
+    }
+
+    // Season: ShowPage needs the show's key; fetch it when the page did not map it.
+    function openShow() {
+        var e = entry, k = e.type === "season" ? e.parentRatingKey || e.grandparentRatingKey : e.ratingKey;
+        if (k) return go("pages/ShowPage.qml", k);
+        Plex.metadata(e.ratingKey, guarded(function (m) { go("pages/ShowPage.qml", m.parentRatingKey); }));
+    }
+
+    // action = name of the Plex.js function, also passed as-is in changed().
+    function act(action) {
+        var key = String(entry.ratingKey);
+        Plex[action](key, guarded(function () {
+            changed(key, action);
+            close();
+        }));
+    }
+
+    // Swallows every key while open so nothing reaches the page (Back must not pop it).
+    Keys.onPressed: {
+        var k = event.key;
+        event.accepted = true;
+        if (k === Qt.Key_Back || k === Qt.Key_Escape || k === Qt.Key_Backspace || k === Qt.Key_Menu || k === Qt.Key_M)
+            close();
+        else if ((k === Qt.Key_Return || k === Qt.Key_Enter) && !busy && list.currentIndex >= 0)
+            actions[list.currentIndex].run();
+    }
+
+    Rectangle {
+        anchors.centerIn: parent
+        width: Math.min(640, root.width - 80)
+        height: list.height + 134
+        radius: 8
+        color: "#202026"
+        border.color: "#E5A00D"
+        border.width: 2
+
+        Text {
+            x: 30; y: 22; width: parent.width - 60
+            text: root.entry.title || ""
+            color: "white"; font.pixelSize: 28; font.bold: true
+            elide: Text.ElideRight
+        }
+
+        ListView {
+            id: list
+            x: 20; y: 78; width: parent.width - 40
+            height: Math.min(count * 54 - 6, root.height - 174)
+            clip: count * 54 - 6 > height
+            spacing: 6
+            model: root.actions
+            keyNavigationEnabled: true
+            boundsBehavior: Flickable.StopAtBounds
+            highlightMoveDuration: 0
+            highlightResizeDuration: 0
+            delegate: Rectangle {
+                property bool hot: ListView.isCurrentItem && ListView.view.activeFocus
+                width: ListView.view.width; height: 48; radius: 6
+                color: hot ? "#E5A00D" : "#3A3A40"
+                Text {
+                    x: 20; width: parent.width - 40; anchors.verticalCenter: parent.verticalCenter
+                    text: modelData.label; font.pixelSize: 24; elide: Text.ElideRight
+                    color: parent.hot ? "#101014" : "white"
+                }
+            }
+        }
+
+        Text {
+            x: 30; y: parent.height - 44; width: parent.width - 60
+            text: root.message
+            color: root.busy ? "#b4b4bc" : "#FF5A5A"; font.pixelSize: 22
+            elide: Text.ElideRight
+        }
+    }
+}

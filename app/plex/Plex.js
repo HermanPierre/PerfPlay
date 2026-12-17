@@ -1,12 +1,12 @@
 .pragma library
-// All Plex HTTP for Plex2Luxe. API contract: docs/architecture.md; endpoints: docs/plex-api.md.
+// All Plex HTTP for PerfPlex. API contract: docs/architecture.md; endpoints: docs/plex-api.md.
 
 var BROWSE_MS = 10000, PROBE_MS = 4000;
 var DIRECT_CONTAINERS = ["mkv", "mp4", "mov", "ts", "mpegts", "avi"];
 var DIRECT_AUDIO = ["aac", "ac3", "eac3", "mp3", "flac", "vorbis"];
 
 var cfg = {};
-var clientId = "", userToken = "", server = null;
+var clientId = "", userToken = "", server = null, profile = "";
 var hlsBroken = false;
 var pending = [];     // cancel functions of in-flight requests
 var selections = {};  // partId -> {2: audioStreamID, 3: subtitleStreamID} from the last selectStreams()
@@ -31,7 +31,7 @@ function qs(params) {
 
 function clientParams(platform) {
     return {
-        "X-Plex-Product": "Plex2Luxe",
+        "X-Plex-Product": "PerfPlex",
         "X-Plex-Version": "1.0",
         "X-Plex-Platform": platform || "Freebox",
         "X-Plex-Device": "Freebox Player",
@@ -60,10 +60,11 @@ function request(method, url, token, timeoutMs, cb, platform) {
         cancel();
         xhr.abort();
     }
+    // Third arg = HTTP status (undefined on timeout/abort), also on success and on unparsable bodies.
     function finish(err, body) {
         if (done) return;
         cancel();
-        if (cb) cb(err, body);
+        if (cb) cb(err, body, xhr.readyState === XMLHttpRequest.DONE ? xhr.status : undefined);
     }
     xhr.onreadystatechange = function () {
         if (xhr.readyState !== XMLHttpRequest.DONE || done) return;
@@ -134,6 +135,7 @@ function init(c) {
     clientId = cfg.clientId || "";
     userToken = cfg.userToken || "";
     server = cfg.server || null;
+    profile = cfg.profile || "";
     if (!clientId) {
         clientId = uuid();
         save();
@@ -141,12 +143,13 @@ function init(c) {
 }
 
 function state() {
-    return { clientId: clientId, userToken: userToken, server: server };
+    return { clientId: clientId, userToken: userToken, server: server, profile: profile };
 }
 
 function logout() {
     userToken = "";
     server = null;
+    profile = "";
     selections = {};
     save();
 }
@@ -187,6 +190,31 @@ function listServers(cb) {
             return r;
         }));
     });
+}
+
+// Profiles are optional: any error or no Plex Home → [].
+function homeUsers(cb) {
+    tv("GET", "/api/v2/home/users", function (err, body) {
+        cb(null, err ? [] : ((body && body.users) || []).map(function (u) {
+            return { uuid: u.uuid, title: u.title || u.username || "", thumb: u.thumb || "",
+                     protected: !!u.protected, admin: !!u.admin };
+        }));
+    });
+}
+
+function switchUser(uuid, pin, cb) {
+    tv("POST", "/api/v2/home/users/" + encodeURIComponent(uuid) + "/switch" + (pin ? "?pin=" + encodeURIComponent(pin) : ""),
+        function (err, body, status) {
+            if (status === 401 || status === 403 || status === 422) return cb("PIN");
+            if (!err && !(body && body.authToken)) err = "Réponse invalide de plex.tv.";
+            if (err) return cb(err);
+            userToken = body.authToken;
+            server = null;
+            profile = body.title || body.username || "";
+            selections = {};
+            save();
+            cb(null);
+        });
 }
 
 // Order per docs/plex-api.md §3: local http twin, local https, remote https, relay; all probed in parallel,
@@ -280,6 +308,46 @@ function metadata(ratingKey, cb) {
 
 function children(ratingKey, cb) {
     pms("GET", "/library/metadata/" + ratingKey + "/children", { excludeAllLeaves: 1 }, mc(cb, metadataList));
+}
+
+// Item menu actions (v1.3): cb(err, true); bodies are ignored, PMS may answer 200 with no JSON.
+function action(method, path, params, cb) {
+    pms(method, path, params, function (err, body, status) {
+        if (status >= 200 && status < 300) err = null;
+        if (cb) cb(err || null, !err);
+    });
+}
+
+function markWatched(ratingKey, cb) {
+    action("GET", "/:/scrobble", { key: ratingKey, identifier: "com.plexapp.plugins.library" }, cb);
+}
+
+function markUnwatched(ratingKey, cb) {
+    action("GET", "/:/unscrobble", { key: ratingKey, identifier: "com.plexapp.plugins.library" }, cb);
+}
+
+function removeFromContinue(ratingKey, cb) {
+    action("PUT", "/actions/removeFromContinueWatching", { ratingKey: ratingKey }, cb);
+}
+
+function refreshMetadata(ratingKey, cb) {
+    action("PUT", "/library/metadata/" + ratingKey + "/refresh", null, cb);
+}
+
+// Raw Metadata (movie, show, season, episode), ordered movies, shows/seasons, episodes.
+function search(query, cb) {
+    query = String(query || "").trim();
+    if (!query) return cb(null, []);
+    var RANK = { movie: 0, show: 1, season: 1, episode: 2 };
+    pms("GET", "/hubs/search", { query: query, limit: 30, includeCollections: 0 }, mc(cb, function (c) {
+        var buckets = [[], [], []];
+        (c.Hub || []).forEach(function (h) {
+            ((h && h.Metadata) || []).forEach(function (m) {
+                if (m && RANK[m.type] !== undefined) buckets[RANK[m.type]].push(m);
+            });
+        });
+        return buckets[0].concat(buckets[1], buckets[2]);
+    }));
 }
 
 function imageUrl(path, w, h) {

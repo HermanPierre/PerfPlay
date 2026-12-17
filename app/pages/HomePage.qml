@@ -7,14 +7,18 @@ FocusScope {
 
     property var stack
     property bool alive: true
+    property bool hasProfiles: false
+    property var lists: ({})       // rid -> raw items of the row (Plex Metadata, or library/search tiles)
+    property string menuRid: ""    // row of the item the ItemMenu was opened on
     readonly property string loadingText: "Chargement…"
     readonly property int rowHeight: 320
+    readonly property int libHeight: 210
 
     anchors.fill: parent
     Component.onDestruction: alive = false
 
-    // Rows: rid = "continue", a section key (recently added) or "lib".
-    // Each row keeps its items as a nested list and its horizontal position in rowPos.
+    // Rows: rid = "lib" (first), "continue", or a section key (recently added).
+    // Each row keeps its tiles as a nested list and its horizontal position in rowPos.
     ListModel { id: rows }
 
     function findRow(rid) {
@@ -33,14 +37,23 @@ FocusScope {
         return n < 10 ? "0" + n : "" + n;
     }
 
-    function entry(m) {
+    function tile(m) {
         var ep = m.type === "episode";
         return {
-            ratingKey: String(m.ratingKey),
-            type: String(m.type),
             title: ep ? "S" + two(m.parentIndex) + "E" + two(m.index) + " · " + (m.grandparentTitle || "") : String(m.title || ""),
             thumb: String((ep && m.grandparentThumb) || m.thumb || ""),
-            progress: m.viewOffset && m.duration ? m.viewOffset / m.duration : 0
+            progress: m.viewOffset && m.duration ? m.viewOffset / m.duration : 0,
+            sub: m.sub || ""
+        };
+    }
+
+    // ItemMenu entry (v1.3 fields), a plain object: it outlives the model rows that get refilled.
+    function menuEntry(m, inContinue) {
+        return {
+            ratingKey: String(m.ratingKey), type: String(m.type), title: tile(m).title,
+            viewCount: +m.viewCount || 0, viewOffset: +m.viewOffset || 0, duration: +m.duration || 0,
+            leafCount: +m.leafCount || 0, viewedLeafCount: +m.viewedLeafCount || 0,
+            grandparentRatingKey: String(m.grandparentRatingKey || ""), inContinue: inContinue
         };
     }
 
@@ -50,22 +63,29 @@ FocusScope {
             // Only "Reprendre" comes back after being removed (refresh in activated()).
             if (err || !list.length)
                 return;
-            var atTop = rowsView.currentIndex <= 0;
-            addRow(0, rid, "Reprendre");
-            // The view keeps the focused row, which would leave the new top row cut off above it.
-            if (atTop)
-                rowsView.currentIndex = 0;
-            i = 0;
+            i = findRow("lib") + 1;
+            addRow(i, rid, "Reprendre");
         }
         if (err)
             rows.setProperty(i, "rowStatus", "Échec du chargement — OK = réessayer");
         else if (!list.length)
             rows.remove(i);
         else {
+            lists[rid] = list;
             // Fill the nested model in place: replacing the role does not reach an existing delegate.
-            var m = rows.get(i).rowItems;
-            m.clear();
-            m.append(list);
+            // set() keeps the focused tile after an item menu action (clear() resets the view to the first tile);
+            // "Reprendre" restarts on the item just played.
+            var m = rows.get(i).rowItems, t = list.map(tile);
+            if (rid === "continue")
+                m.clear();
+            if (m.count > t.length)
+                m.remove(t.length, m.count - t.length);
+            for (var j = 0; j < t.length; ++j) {
+                if (j < m.count)
+                    m.set(j, t[j]);
+                else
+                    m.append(t[j]);
+            }
             rows.setProperty(i, "rowStatus", "");
         }
     }
@@ -77,7 +97,7 @@ FocusScope {
             rows.setProperty(i, "rowStatus", loadingText);
         function done(err, list) {
             if (self.alive)
-                fill(rid, err, err ? [] : (list || []).map(entry));
+                fill(rid, err, err ? [] : list || []);
         }
         if (rid === "continue") {
             Plex.continueWatching(done);
@@ -87,27 +107,57 @@ FocusScope {
                     return;
                 secs = err ? [] : secs || [];
                 for (var k = 0; k < secs.length; ++k) {
-                    addRow(findRow("lib"), String(secs[k].key), "Ajoutés récemment — " + secs[k].title);
+                    addRow(rows.count, String(secs[k].key), "Ajoutés récemment — " + secs[k].title);
                     load(String(secs[k].key));
                 }
-                fill(rid, err, secs.map(function (s) {
-                    return { ratingKey: String(s.key), type: "section", title: String(s.title || ""), thumb: "", progress: 0 };
-                }));
+                fill(rid, err, [{ type: "search", title: "Rechercher", sub: "Touche bleue" }].concat(secs.map(function (s) {
+                    return { type: "section", ratingKey: String(s.key), title: String(s.title || ""),
+                             sub: s.type === "show" ? "Séries" : "Films" };
+                })));
             });
         } else {
             Plex.recentlyAdded(rid, done);
         }
     }
 
-    function open(e) {
-        if (!e)
+    function open(m) {
+        if (!m)
             return;
-        if (e.type === "section")
-            stack.push("pages/LibraryPage.qml", { sectionKey: e.ratingKey, title: e.title });
-        else if (e.type === "movie" || e.type === "episode")
-            stack.push("pages/DetailPage.qml", { ratingKey: e.ratingKey });
-        else if (e.type === "show" || e.type === "season")
-            stack.push("pages/ShowPage.qml", { ratingKey: e.ratingKey });
+        if (m.type === "search")
+            stack.push("pages/SearchPage.qml");
+        else if (m.type === "section")
+            stack.push("pages/LibraryPage.qml", { sectionKey: m.ratingKey, title: m.title });
+        else if (m.type === "movie" || m.type === "episode")
+            stack.push("pages/DetailPage.qml", { ratingKey: String(m.ratingKey) });
+        else if (m.type === "show" || m.type === "season")
+            stack.push("pages/ShowPage.qml", { ratingKey: String(m.ratingKey) });
+    }
+
+    function accountEntries() {
+        var a = [{ label: "Se déconnecter", run: function () { Plex.logout(); page.stack.clear("pages/LoginPage.qml"); } }];
+        if (hasProfiles)
+            a.unshift({ label: "Changer de profil", run: function () { page.stack.clear("pages/ProfilePage.qml"); } });
+        return a;
+    }
+
+    function openMenu() {
+        var r = rows.get(rowsView.currentIndex);
+        var m = r && r.rowStatus === "" ? (lists[r.rid] || [])[r.rowPos] : null;
+        if (m && /^(movie|episode|show|season)$/.test(m.type) && itemMenu.item) {
+            menuRid = r.rid;
+            itemMenu.item.open(menuEntry(m, r.rid === "continue"), accountEntries());
+        } else {
+            menu.entries = accountEntries();
+            menu.sel = 0;
+            menu.visible = true;
+            menu.forceActiveFocus();
+        }
+    }
+
+    function refreshAfter() {
+        load("continue");
+        if (menuRid !== "continue")
+            load(menuRid);
     }
 
     function activated() {
@@ -115,17 +165,62 @@ FocusScope {
     }
 
     Component.onCompleted: {
-        addRow(0, "continue", "Reprendre");
-        addRow(1, "lib", "Bibliothèques");
-        load("continue");
+        addRow(0, "lib", "Bibliothèques");
+        addRow(1, "continue", "Reprendre");
         load("lib");
+        load("continue");
+        hasProfiles = !!Plex.state().profile;
+        var self = page;
+        if (!hasProfiles)
+            Plex.homeUsers(function (err, users) {
+                if (self.alive)
+                    self.hasProfiles = (users || []).length > 1;
+            });
     }
 
     Keys.onPressed: {
-        if (event.key === Qt.Key_Menu || event.key === Qt.Key_M) {
-            menu.visible = true;
-            menu.forceActiveFocus();
+        if (event.key === Qt.Key_Search || event.key === Qt.Key_Slash) {
+            stack.push("pages/SearchPage.qml");
             event.accepted = true;
+        } else if (event.key === Qt.Key_Menu || event.key === Qt.Key_M) {
+            openMenu();
+            event.accepted = true;
+        }
+    }
+
+    Component {
+        id: posterTile
+        Poster {
+            title: model.title
+            thumb: model.thumb
+            progress: model.progress
+        }
+    }
+
+    Component {
+        id: libTile
+        Rectangle {
+            id: lt
+            width: 300
+            height: 140
+            color: lt.activeFocus ? "#E5A00D" : "#26262c"
+            Text {
+                x: 20
+                y: 20
+                width: lt.width - 40
+                text: model.title
+                elide: Text.ElideRight
+                color: lt.activeFocus ? "black" : "white"
+                font.pixelSize: 32
+                font.bold: true
+            }
+            Text {
+                x: 20
+                y: lt.height - 48
+                text: model.sub
+                color: lt.activeFocus ? "black" : "#b4b4bc"
+                font.pixelSize: 22
+            }
         }
     }
 
@@ -138,7 +233,8 @@ FocusScope {
         highlightRangeMode: ListView.ApplyRange
         preferredHighlightBegin: 70
         preferredHighlightEnd: 70 + page.rowHeight
-        highlightMoveDuration: 150
+        highlightMoveDuration: 0
+        highlightResizeDuration: 0
         boundsBehavior: Flickable.StopAtBounds
 
         header: Item {
@@ -147,7 +243,7 @@ FocusScope {
             Text {
                 x: 40
                 anchors.verticalCenter: parent.verticalCenter
-                text: (Plex.state().server || {}).name || ""
+                text: ((Plex.state().server || {}).name || "") + (Plex.state().profile ? " · " + Plex.state().profile : "")
                 color: "#b4b4bc"
                 font.pixelSize: 24
             }
@@ -155,7 +251,7 @@ FocusScope {
                 anchors.right: parent.right
                 anchors.rightMargin: 40
                 anchors.verticalCenter: parent.verticalCenter
-                text: "Touche verte : menu"
+                text: "Vert : menu   ·   Bleu : rechercher"
                 color: "#6e6e78"
                 font.pixelSize: 22
             }
@@ -165,11 +261,11 @@ FocusScope {
             id: row
             readonly property int rowIndex: index
             width: rowsView.width
-            height: page.rowHeight
+            height: rid === "lib" ? page.libHeight : page.rowHeight
 
             Keys.onReturnPressed: {
                 if (rowStatus === "")
-                    page.open(rowItems.get(list.currentIndex));
+                    page.open((page.lists[rid] || [])[list.currentIndex]);
                 else if (rowStatus !== page.loadingText)
                     page.load(rid);
             }
@@ -196,66 +292,83 @@ FocusScope {
                 x: 40
                 y: 48
                 width: parent.width - 40
-                height: 260
+                height: parent.height - 60
                 focus: true
                 visible: rowStatus === ""
                 orientation: ListView.Horizontal
                 spacing: 24
                 model: rowItems
+                delegate: rid === "lib" ? libTile : posterTile
                 currentIndex: rowPos
                 onCurrentIndexChanged: if (currentIndex >= 0) rows.setProperty(row.rowIndex, "rowPos", currentIndex)
                 highlightRangeMode: ListView.ApplyRange
                 preferredHighlightBegin: 0
                 preferredHighlightEnd: width - 190
-                highlightMoveDuration: 150
+                highlightMoveDuration: 0
+                highlightResizeDuration: 0
                 boundsBehavior: Flickable.StopAtBounds
-                delegate: Poster {
-                    title: model.title
-                    thumb: model.thumb
-                    progress: model.progress
-                }
             }
         }
     }
 
-    Text {
-        anchors.centerIn: parent
-        visible: rows.count === 0
-        text: "Aucune bibliothèque de films ou de séries sur ce serveur"
-        color: "#b4b4bc"
-        font.pixelSize: 26
+    // Loaded by URL rather than declared: Home keeps working (local menu only) if ItemMenu.qml is missing or broken.
+    Loader {
+        id: itemMenu
+        anchors.fill: parent
+        source: "../components/ItemMenu.qml"
+        onLoaded: {
+            item.stack = page.stack;
+            item.changed.connect(page.refreshAfter);
+        }
     }
 
+    // Account menu (library tile or nothing focused, or no ItemMenu).
     Rectangle {
         id: menu
+        property var entries: []
+        property int sel: 0
         visible: false
         x: parent.width - width - 40
         y: 60
-        width: 320
-        height: 64
-        radius: 6
+        width: 360
+        height: entries.length * 64 + 16
         color: "#24242c"
-        border.color: "#E5A00D"
-        border.width: 4
+        border.color: "#3a3a44"
+        border.width: 2
 
-        Text {
-            anchors.centerIn: parent
-            text: "Se déconnecter"
-            color: "white"
-            font.pixelSize: 24
+        Column {
+            x: 8
+            y: 8
+            Repeater {
+                model: menu.entries
+                Rectangle {
+                    width: 344
+                    height: 64
+                    color: index === menu.sel ? "#E5A00D" : "#24242c"
+                    Text {
+                        anchors.centerIn: parent
+                        text: modelData.label
+                        color: index === menu.sel ? "black" : "white"
+                        font.pixelSize: 24
+                    }
+                }
+            }
         }
 
         // Swallows every key while open: Back closes the menu instead of popping.
         Keys.onPressed: {
-            if (event.key === Qt.Key_Return) {
-                Plex.logout();
-                page.stack.clear("pages/LoginPage.qml");
-            } else if (event.key === Qt.Key_Back || event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace
-                       || event.key === Qt.Key_Menu || event.key === Qt.Key_M) {
+            var k = event.key;
+            event.accepted = true;
+            if (k === Qt.Key_Up)
+                menu.sel = Math.max(0, menu.sel - 1);
+            else if (k === Qt.Key_Down)
+                menu.sel = Math.min(menu.entries.length - 1, menu.sel + 1);
+            else if (k === Qt.Key_Return || k === Qt.Key_Enter)
+                menu.entries[menu.sel].run();
+            else if (k === Qt.Key_Back || k === Qt.Key_Escape || k === Qt.Key_Backspace || k === Qt.Key_Menu || k === Qt.Key_M) {
                 menu.visible = false;
                 rowsView.forceActiveFocus();
             }
-            event.accepted = true;
         }
     }
 }

@@ -1,5 +1,6 @@
 import QtQuick 2.7
 import "../plex/Plex.js" as Plex
+import "../components"
 
 // Movie/episode detail. Audio/subtitle choice is stored server-side (selectStreams): the box cannot switch tracks.
 FocusScope {
@@ -117,6 +118,11 @@ FocusScope {
         });
     }
 
+    Keys.onPressed: {
+        if (event.key !== Qt.Key_Menu && event.key !== Qt.Key_M) return;
+        if (item.ratingKey && picker === "") itemMenu.open(item);
+        event.accepted = true;
+    }
     Keys.onReturnPressed: {
         if (retry) {
             var f = retry;
@@ -133,9 +139,9 @@ FocusScope {
 
     Image {
         anchors.fill: parent
-        source: Plex.imageUrl(item.art || item.grandparentArt, 1280, 720)
-        sourceSize.width: 1280; sourceSize.height: 720
-        asynchronous: true; cache: true; fillMode: Image.PreserveAspectCrop
+        source: Plex.imageUrl(item.art || item.grandparentArt, width, height)
+        sourceSize.width: width; sourceSize.height: height
+        asynchronous: true; cache: true; smooth: false; fillMode: Image.PreserveAspectCrop
     }
     Rectangle { anchors.fill: parent; color: "#101014"; opacity: 0.8 }
 
@@ -143,7 +149,7 @@ FocusScope {
         x: 60; y: 50; width: 240; height: 360
         source: Plex.imageUrl(item.grandparentThumb || item.thumb, 240, 360)
         sourceSize.width: 240; sourceSize.height: 360
-        asynchronous: true; cache: true; fillMode: Image.PreserveAspectCrop
+        asynchronous: true; cache: true; smooth: false; fillMode: Image.PreserveAspectCrop
     }
 
     Column {
@@ -169,7 +175,7 @@ FocusScope {
             width: parent.width
             text: item.summary || ""
             color: "white"; font.pixelSize: 22
-            wrapMode: Text.WordWrap; maximumLineCount: 6; elide: Text.ElideRight
+            wrapMode: Text.WordWrap; maximumLineCount: 5; elide: Text.ElideRight
         }
         Text {
             text: tech()
@@ -177,9 +183,11 @@ FocusScope {
         }
         ListView {
             id: buttons
-            width: 560; height: count * 60
+            width: 560; height: count * 60 - 8
             spacing: 8
             interactive: false
+            highlightMoveDuration: 0
+            highlightResizeDuration: 0
             keyNavigationEnabled: true   // defaults to interactive: Up/Down would not move between buttons
             model: ListModel { id: buttonModel }
             delegate: rowDelegate
@@ -227,7 +235,8 @@ FocusScope {
             spacing: 8
             clip: true
             boundsBehavior: Flickable.StopAtBounds
-            highlightMoveDuration: 150
+            highlightMoveDuration: 0
+            highlightResizeDuration: 0
             model: ListModel { id: pickModel }
             delegate: rowDelegate
             // Back closes the popup only; accepting the key keeps PageStack from popping the page.
@@ -241,5 +250,13 @@ FocusScope {
                 event.accepted = true;
             }
         }
+    }
+
+    ItemMenu {
+        id: itemMenu
+        anchors.fill: parent
+        stack: page.stack
+        showInfo: false
+        onChanged: page.load()
     }
 }

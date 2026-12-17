@@ -73,7 +73,7 @@ FocusScope {
         spacing: 0
         model: users
         boundsBehavior: Flickable.StopAtBounds
-        highlightMoveDuration: 120
+        highlightMoveDuration: 0
         keyNavigationWraps: false
         delegate: Item {
             width: 200
@@ -101,6 +101,8 @@ FocusScope {
                     source: modelData.thumb || ""
                     sourceSize { width: 140; height: 140 }
                     asynchronous: true
+                    cache: true
+                    smooth: false
                     fillMode: Image.PreserveAspectCrop
                     visible: status === Image.Ready
                 }

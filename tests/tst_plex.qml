@@ -214,7 +214,7 @@ TestCase {
         var q = query(d.url);
         compare(q["X-Plex-Token"], "fake-server-token");
         compare(q["X-Plex-Client-Identifier"], Plex.state().clientId);
-        compare(q["X-Plex-Product"], "Plex2Luxe");
+        compare(q["X-Plex-Product"], "PerfPlex");
         compare(q["X-Plex-Session-Identifier"], d.session);
         compare(http("GET", d.url, { Range: "bytes=0-99" }).status, 206);
         verify(logged(function (e) { return e.path.indexOf("/decision") > 0 && e.query.directPlay === "1"; }));
@@ -316,24 +316,119 @@ TestCase {
         verify(calls[0].indexOf("délai") > 0, calls[0]);
     }
 
-    function test_11_logout() {
+    function test_11_actions() {
+        http("POST", base + "/_log/clear");
+        compare(ok(function (cb) { Plex.removeFromContinue("2203", cb); }), true);
+        verify(logged(function (e) {
+            return e.method === "PUT" && e.path === "/actions/removeFromContinueWatching" && e.query.ratingKey === "2203";
+        }));
+        var cw = ok(function (cb) { Plex.continueWatching(cb); });
+        verify(!cw.some(function (m) { return m.ratingKey === "2203"; }), "removed from continue");
+        verify(cw.some(function (m) { return m.ratingKey === "1004"; }), "others kept");
+
+        compare(ok(function (cb) { Plex.markWatched("1001", cb); }), true);
+        verify(logged(function (e) {
+            return e.method === "GET" && e.path === "/:/scrobble" && e.query.key === "1001"
+                && e.query.identifier === "com.plexapp.plugins.library";
+        }));
+        compare(meta("1001").viewCount, 1);
+        verify(!meta("1001").viewOffset);
+        compare(ok(function (cb) { Plex.markUnwatched("1001", cb); }), true);
+        verify(logged(function (e) { return e.path === "/:/unscrobble" && e.query.key === "1001"; }));
+        verify(!meta("1001").viewCount);
+
+        function eps() { return ok(function (cb) { Plex.children("2101", cb); }); }
+        ok(function (cb) { Plex.markWatched("2001", cb); });
+        verify(eps().every(function (e) { return e.viewCount === 1 && !e.viewOffset; }), "show: every episode watched");
+        ok(function (cb) { Plex.markUnwatched("2101", cb); });
+        verify(eps().every(function (e) { return !e.viewCount && !e.viewOffset; }), "season: every episode unwatched");
+
+        compare(ok(function (cb) { Plex.refreshMetadata("1001", cb); }), true);
+        verify(logged(function (e) { return e.method === "PUT" && e.path === "/library/metadata/1001/refresh"; }));
+        fails(function (cb) { Plex.markWatched("999999", cb); });
+    }
+
+    function test_12_search() {
+        compare(ok(function (cb) { Plex.search("  ", cb); }).length, 0);
+        var r = ok(function (cb) { Plex.search("ete", cb); });
+        var rank = { movie: 0, show: 1, season: 1, episode: 2 }, last = 0;
+        r.forEach(function (m) {
+            verify(rank[m.type] !== undefined, m.type);
+            verify(rank[m.type] >= last, "movies, then shows, then episodes");
+            last = rank[m.type];
+        });
+        verify(r.some(function (m) { return m.type === "movie"; }));
+        verify(r.some(function (m) { return m.ratingKey === "2001"; }), "accent insensitive");
+        var e = logged(function (e) { return e.path === "/hubs/search" && e.query.query === "ete"; });
+        verify(e);
+        compare(e.query.limit, "30");
+        compare(e.query.includeCollections, "0");
+        var eps = ok(function (cb) { Plex.search("ÉCLUSE", cb); });
+        verify(eps.length > 0);
+        verify(eps.every(function (m) {
+            return m.type === "episode" && m.grandparentTitle === "Les Chroniques de l'Été" && m.parentIndex > 0 && m.index > 0;
+        }));
+    }
+
+    // Switching sets server = null: runs after every test that needs the server.
+    function test_13_profiles() {
+        var users = ok(function (cb) { Plex.homeUsers(cb); });
+        compare(users.length, 3);
+        function named(t) { return users.filter(function (u) { return u.title === t; })[0]; }
+        var main = named("Principal"), ado = named("Ado"), kids = named("Enfants");
+        verify(main && main.admin && !main.protected);
+        verify(ado && ado.uuid && ado.protected && !ado.admin);
+        verify(kids && kids.uuid);
+
+        compare(fails(function (cb) { Plex.switchUser(ado.uuid, "0000", cb); }), "PIN");
+        compare(fails(function (cb) { Plex.switchUser(ado.uuid, "", cb); }), "PIN");
+        compare(Plex.state().profile, "");
+        var before = Plex.state().userToken, n = saved.length;
+        ok(function (cb) { Plex.switchUser(ado.uuid, "1234", cb); });
+        var s = Plex.state();
+        verify(s.userToken && s.userToken !== before, "new token");
+        compare(s.server, null);
+        compare(s.profile, "Ado");
+        compare(saved.length, n + 1);
+        compare(saved[n].profile, "Ado");
+        verify(logged(function (e) {
+            return e.method === "POST" && e.path === "/api/v2/home/users/" + ado.uuid + "/switch" && e.query.pin === "1234";
+        }));
+        compare(ok(function (cb) { Plex.listServers(cb); }).length, 1, "profile token accepted");
+
+        ok(function (cb) { Plex.switchUser(kids.uuid, "", cb); });
+        compare(Plex.state().profile, "Enfants");
+        verify(Plex.state().userToken !== s.userToken, "one token per profile");
+
+        s = Plex.state();
+        initPlex({ clientId: s.clientId, userToken: s.userToken, server: null, profile: s.profile, plexTv: "http://127.0.0.1:1" });
+        compare(Plex.state().profile, "Enfants", "profile restored by init");
+        compare(ok(function (cb) { Plex.homeUsers(cb); }).length, 0, "no Plex Home / error → []");
+        initPlex({ clientId: s.clientId, userToken: s.userToken, server: null, profile: s.profile });
+    }
+
+    function test_14_logout() {
         var n = saved.length;
         Plex.logout();
         compare(Plex.state().userToken, "");
         compare(Plex.state().server, null);
+        compare(Plex.state().profile, "");
         compare(saved.length, n + 1);
         compare(saved[n].server, null);
         fails(function (cb) { Plex.sections(cb); });
+        fails(function (cb) { Plex.markWatched("1001", cb); });
         compare(Plex.playback(null, {}).url, "");
     }
 
-    function test_12_store() {
+    function test_15_store() {
         var orig = store.load();
-        store.save({ clientId: "abc", userToken: "tok", server: { uri: "http://x", token: "t", name: "Salon é", machineIdentifier: "m" } });
+        store.save({ clientId: "abc", userToken: "tok", server: { uri: "http://x", token: "t", name: "Salon é", machineIdentifier: "m" },
+                     profile: "Ado" });
         var s = store.load();
         compare(s.clientId, "abc");
         compare(s.userToken, "tok");
         compare(s.server.name, "Salon é");
+        compare(s.profile, "Ado");
         store.save(orig);
         compare(store.load().clientId, orig.clientId);
     }

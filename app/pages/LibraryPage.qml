@@ -72,15 +72,33 @@ FocusScope {
             var list = (res && res.items) || [];
             if (!kind && list.length)
                 kind = String(list[0].type) === "show" ? "show" : "movie";
-            for (var i = 0; i < list.length; ++i) {
-                var m = list[i];
-                items.append({ ratingKey: String(m.ratingKey), type: String(m.type), title: String(m.title || ""), thumb: String(m.thumb || "") });
-            }
+            if (list.length)
+                items.append(list.map(entry));   // one insert for the whole page, not 50
             total = list.length ? Math.max(parseInt(res.totalSize, 10) || 0, items.count) : items.count;
             if (!items.count)
                 status = filter.name ? "Aucun élément ne correspond à ce filtre" : "Bibliothèque vide";
             busy = false;   // only now: appending moves currentIndex, which calls more()
         }, query());
+    }
+
+    // Model row = the ItemMenu entry (v1.3) + thumb.
+    function entry(m) {
+        return { ratingKey: String(m.ratingKey), type: String(m.type), title: String(m.title || ""), thumb: String(m.thumb || ""),
+                 viewCount: Number(m.viewCount) || 0, viewOffset: Number(m.viewOffset) || 0, duration: Number(m.duration) || 0,
+                 leafCount: Number(m.leafCount) || 0, viewedLeafCount: Number(m.viewedLeafCount) || 0,
+                 grandparentRatingKey: String(m.grandparentRatingKey || ""), inContinue: false };
+    }
+
+    // After an ItemMenu action: refetch that item and update its row in place (scroll and focus kept).
+    function refreshAfter(key) {
+        var self = page, g = gen;
+        Plex.metadata(key, function (err, m) {
+            if (!self.alive || g !== self.gen || err || !m)
+                return;
+            for (var i = 0; i < items.count; ++i)
+                if (items.get(i).ratingKey === key)
+                    return items.set(i, entry(m));
+        });
     }
 
     function reload() {
@@ -170,6 +188,17 @@ FocusScope {
         reload();
     }
 
+    Keys.onPressed: {
+        var k = event.key;
+        if ((k === Qt.Key_Menu || k === Qt.Key_M) && grid.activeFocus && grid.currentIndex >= 0) {
+            event.accepted = true;
+            itemMenu.open(items.get(grid.currentIndex));
+        } else if ((k === Qt.Key_Search || k === Qt.Key_Slash) && (grid.activeFocus || bar.activeFocus)) {
+            event.accepted = true;
+            stack.push("pages/SearchPage.qml");
+        }
+    }
+
     Keys.onReturnPressed: {
         if (status !== "" && !busy && items.count === 0 && status.indexOf("OK") >= 0)
             more();
@@ -256,6 +285,14 @@ FocusScope {
             height: 240
             title: model.title
             thumb: model.thumb
+
+            Rectangle {   // unwatched corner mark (v1.3)
+                visible: model.type === "show" ? model.viewedLeafCount < model.leafCount : model.viewCount === 0
+                anchors { top: parent.top; right: parent.right }
+                width: 22
+                height: 22
+                color: "#E5A00D"
+            }
         }
     }
 
@@ -337,5 +374,13 @@ FocusScope {
                 }
             }
         }
+    }
+
+    ItemMenu {
+        id: itemMenu
+        anchors.fill: parent
+        stack: page.stack
+        showInfo: true
+        onChanged: page.refreshAfter(ratingKey)
     }
 }

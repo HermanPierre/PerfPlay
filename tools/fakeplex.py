@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Fake plex.tv + Plex Media Server for Plex2Luxe tests (Python 3 stdlib + the ffmpeg CLI).
+"""Fake plex.tv + Plex Media Server for PerfPlex tests (Python 3 stdlib + the ffmpeg CLI).
 
 Usage: python3 tools/fakeplex.py [--port 32400]
 Test media is generated once into tools/.fakeplex-cache/. Every request is recorded in memory:
 GET /_log returns [{method, path, query}], POST /_log/clear empties it.
+Plex Home profiles: Principal (admin), Ado (PIN 1234), Enfants (restricted).
 """
 import argparse
 import colorsys
 import json
 import os
+import random
 import re
 import secrets
 import struct
@@ -23,6 +25,11 @@ from urllib.parse import parse_qsl, urlsplit
 CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".fakeplex-cache")
 MACHINE_ID = "fakeplex0000machineidentifier"
 USER_TOKEN, SERVER_TOKEN = "fake-user-token", "fake-server-token"
+PROFILES = [dict(id=1, uuid="fakeprincipal", title="Principal", admin=True, protected=False, restricted=False),
+            dict(id=2, uuid="fakeado", title="Ado", admin=False, protected=True, restricted=False),
+            dict(id=3, uuid="fakeenfants", title="Enfants", admin=False, protected=False, restricted=True)]
+PROFILE_TOKENS = {"fake-token-" + u["uuid"] for u in PROFILES}  # accepted everywhere, as the spec asks
+HIDDEN = set()  # ratingKeys removed from the continue hub until played again
 DURATION = 60000  # every item plays the same 60 s test video
 LOCK = threading.RLock()
 LOG, PINS, POSTERS = [], {}, {}
@@ -293,17 +300,67 @@ DIRECTORIES = [dict(key="1", type="movie", title="Films", agent="tv.plex.agents.
 PARTS = {p["id"]: p for it in ITEMS.values() for m in it.get("Media", []) for p in m["Part"]}
 
 
-def brief(it):
-    """List calls omit Stream, like the real PMS."""
-    it = json.loads(json.dumps(it))
-    for m in it.get("Media", []):
+def leaves(rk):
+    """Episodes under a show/season; a movie or an episode is its own leaf."""
+    kids = CHILDREN.get(rk)
+    return [e for k in kids for e in leaves(k)] if kids else [rk]
+
+
+GENRES = {100 + i: t for i, t in enumerate(["Action", "Animation", "Comédie", "Drame", "Policier", "Romance",
+                                            "Science-fiction", "Thriller"])}
+for _rk, _it in ITEMS.items():
+    _n = int(_rk)
+    _it.setdefault("originallyAvailableAt", f"{_it['year']}-{_n % 12 + 1:02d}-{_n % 28 + 1:02d}")
+    if _it["type"] in ("movie", "show"):
+        _it.setdefault("duration", 45 * 60000)  # shows: typical episode length
+        _it["rating"] = round(4 + _n * 37 % 60 / 10, 1)
+        _it["Genre"] = [dict(id=g, filter=f"genre={g}", tag=GENRES[g])
+                        for g in sorted({100 + _n % 8, 100 + _n // 8 % 8})]
+# Watched: a third of the movies, all of "Le Dernier Phare", season 1 of "Brigade du Vieux-Port", 2 episodes of 2001.
+for _rk in ([r for r in SECTIONS["1"] if int(r) % 3 == 0 and "viewOffset" not in ITEMS[r]]
+            + leaves("3400") + leaves("3110") + ["2201", "2202"]):
+    ITEMS[_rk].update(viewCount=1, lastViewedAt=1710000000 + int(_rk))
+
+
+def view(it, streams=False):
+    """Response copy: show/season watch counts come from the episodes; list calls omit Stream, like the real PMS."""
+    with LOCK:
+        it = json.loads(json.dumps(it))
+        if it["type"] in ("show", "season"):
+            eps = [ITEMS[e] for e in leaves(it["ratingKey"])]
+            it.update(leafCount=len(eps), viewedLeafCount=sum(1 for e in eps if e.get("viewCount")))
+    for m in it.get("Media", []) if not streams else ():
         for p in m["Part"]:
             p.pop("Stream", None)
     return it
 
 
 def sort_key(title):
+    """Case and accent insensitive form, used for titleSort and search."""
+    title = title.replace("Œ", "OE").replace("œ", "oe").replace("’", "'")
     return unicodedata.normalize("NFD", title).encode("ascii", "ignore").decode().casefold()
+
+
+SORTABLE = {"titleSort", "addedAt", "year", "originallyAvailableAt", "rating", "audienceRating", "userRating",
+            "duration", "lastViewedAt", "episode.addedAt", "unviewedLeafCount", "random"}
+# Exact params of docs/plex-library-filters.md: movies use unwatched/inProgress, shows the episode-based ones.
+FILTERS = {"unwatched": lambda it: not it.get("viewCount"),
+           "inProgress": lambda it: bool(it.get("viewOffset")),
+           "unwatchedLeaves": lambda it: any(not ITEMS[e].get("viewCount") for e in leaves(it["ratingKey"])),
+           "episode.inProgress": lambda it: any(ITEMS[e].get("viewOffset") for e in leaves(it["ratingKey"]))}
+
+
+def sort_value(it, field):
+    if field == "titleSort":
+        return sort_key(it["title"])
+    if field == "random":
+        return random.random()
+    if field == "episode.addedAt":
+        return max(ITEMS[e]["addedAt"] for e in leaves(it["ratingKey"]))
+    if field == "unviewedLeafCount":
+        return sum(1 for e in leaves(it["ratingKey"]) if not ITEMS[e].get("viewCount"))
+    v = it.get(field)
+    return (v is not None, v or 0)
 
 
 def mc(**fields):
@@ -379,12 +436,13 @@ class Handler(BaseHTTPRequestHandler):
 
         token = q.get("X-Plex-Token") or self.headers.get("X-Plex-Token")
         if p.startswith("/api/v2/"):
-            need = USER_TOKEN if p in ("/api/v2/user", "/api/v2/resources") else None
-        elif p == "/identity" or "/transcode/universal/session/" in p:
+            home = p in ("/api/v2/user", "/api/v2/resources") or p.startswith("/api/v2/home/")
+            need = {USER_TOKEN} | PROFILE_TOKENS if home else None
+        elif p == "/identity" or p.startswith("/users/") or "/transcode/universal/session/" in p:
             need = None  # HLS variant/segment URLs are relative to start.m3u8, so they lose its query token
         else:
-            need = SERVER_TOKEN
-        if need and token != need:
+            need = {SERVER_TOKEN} | PROFILE_TOKENS
+        if need and token not in need:
             return self.send(401, {"error": "Unauthorized"})
 
         # plex.tv
@@ -397,6 +455,19 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, self.pin(int(m[1]))) if int(m[1]) in PINS else self.send(404, {"error": "Not Found"})
         if p == "/api/v2/user":
             return self.send(200, {"id": 1, "uuid": "fakeuser", "username": "testeur", "title": "Testeur"})
+        if p == "/api/v2/home/users":
+            return self.send(200, {"id": 1, "name": "Maison de test", "users": [self.home_user(u) for u in PROFILES]})
+        if m := re.fullmatch(r"/api/v2/home/users/(\w+)/switch", p):
+            u = next((u for u in PROFILES if u["uuid"] == m[1]), None)
+            if not u or cmd != "POST":
+                return self.send(404, {"error": "Not Found"})
+            if u["protected"] and q.get("pin") != "1234":
+                return self.send(403, {"errors": [{"code": 1041, "message": "Invalid PIN"}]})
+            return self.send(201, dict(self.home_user(u), authToken="fake-token-" + u["uuid"]))
+        if m := re.fullmatch(r"/users/(\w+)/avatar", p):
+            u = next((u for u in PROFILES if u["uuid"] == m[1]), None)
+            return self.send(200, render_png(u["title"][0], 200, 200, COLORS[u["id"]] + (255,), (255,) * 4),
+                             "image/png") if u else self.send(404, {"error": "Not Found"})
         if p == "/api/v2/resources":
             port = self.server.server_address[1]
             return self.send(200, [
@@ -418,17 +489,64 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, mc(size=len(DIRECTORIES), Directory=DIRECTORIES))
         if m := re.fullmatch(r"/library/sections/(\w+)/all", p):
             return self.section(m[1], q)
+        if m := re.fullmatch(r"/library/sections/(\w+)/(genre|decade)", p):
+            items = [ITEMS[rk] for rk in SECTIONS.get(m[1], [])]
+            if m[2] == "genre":
+                vals = sorted({(g["tag"], g["id"]) for it in items for g in it["Genre"]})
+                dirs = [dict(fastKey=f"/library/sections/{m[1]}/all?genre={k}", key=str(k), title=t, type="genre")
+                        for t, k in vals]
+            else:
+                dirs = [dict(fastKey=f"/library/sections/{m[1]}/all?decade={d}", key=str(d), title=f"{d}s")
+                        for d in sorted({it["year"] // 10 * 10 for it in items}, reverse=True)]
+            # The real PMS omits an empty list instead of sending [].
+            return self.send(200, mc(size=len(dirs), content="secondary", **({"Directory": dirs} if dirs else {})))
+        if p == "/hubs/search":
+            needle = sort_key(q.get("query", "")).strip()
+            limit = int(q["limit"]) if q.get("limit", "").isdigit() else 30
+            hubs = []
+            for kind, title in (("show", "Séries"), ("episode", "Épisodes"), ("movie", "Films")):
+                found = [it for it in ITEMS.values()
+                         if needle and it["type"] == kind and needle in sort_key(it["title"])][:limit]
+                hubs.append(dict(hubIdentifier=kind, type=kind, title=title, size=len(found),
+                                 **({"Metadata": [view(it) for it in found]} if found else {})))
+            return self.send(200, mc(size=len(hubs), Hub=hubs))
+        if p in ("/:/scrobble", "/:/unscrobble"):
+            it = ITEMS.get(q.get("key", ""))
+            if not it:
+                return self.send(404, {"error": "Not Found"})
+            if q.get("identifier") != "com.plexapp.plugins.library":
+                return self.send(400, {"error": "Bad Request"})
+            with LOCK:
+                for rk in leaves(it["ratingKey"]):
+                    ITEMS[rk].pop("viewOffset", None)
+                    if p == "/:/scrobble":
+                        ITEMS[rk].update(viewCount=1, lastViewedAt=int(time.time()))
+                    else:
+                        ITEMS[rk].pop("viewCount", None)
+            return self.send(200)
+        if p == "/actions/removeFromContinueWatching" and cmd == "PUT":
+            if q.get("ratingKey") not in ITEMS:
+                return self.send(404, {"error": "Not Found"})
+            with LOCK:
+                HIDDEN.add(q["ratingKey"])
+            return self.send(200)
+        if (m := re.fullmatch(r"/library/metadata/(\d+)/refresh", p)) and cmd == "PUT":
+            if m[1] not in ITEMS:
+                return self.send(404, {"error": "Not Found"})
+            with LOCK:
+                ITEMS[m[1]]["updatedAt"] = int(time.time())
+            return self.send(200)
         if p == "/hubs/continueWatching":
-            items = [brief(it) for it in ITEMS.values() if it.get("viewOffset")]
+            items = [view(it) for it in ITEMS.values() if it.get("viewOffset") and it["ratingKey"] not in HIDDEN]
             return self.send(200, mc(size=1, Hub=[dict(hubIdentifier="home.continue", key="/hubs/home/continueWatching",
                                                        title="Reprendre", type="mixed", size=len(items), Metadata=items)]))
         if m := re.fullmatch(r"/library/metadata/(\d+)", p):
             it = ITEMS.get(m[1])
-            return self.send(200, mc(size=1, Metadata=[it])) if it else self.send(404, {"error": "Not Found"})
+            return self.send(200, mc(size=1, Metadata=[view(it, True)])) if it else self.send(404, {"error": "Not Found"})
         if m := re.fullmatch(r"/library/metadata/(\d+)/children", p):
             if m[1] not in ITEMS:
                 return self.send(404, {"error": "Not Found"})
-            kids = [brief(ITEMS[rk]) for rk in CHILDREN.get(m[1], [])]
+            kids = [view(ITEMS[rk]) for rk in CHILDREN.get(m[1], [])]
             return self.send(200, mc(size=len(kids), Metadata=kids))
         if p == "/photo/:/transcode":
             return self.send(200, self.poster(q), "image/png")
@@ -448,6 +566,7 @@ class Handler(BaseHTTPRequestHandler):
             it, t = ITEMS.get(q.get("ratingKey", "")), int(q.get("time") or 0)
             if it and t:
                 with LOCK:
+                    HIDDEN.discard(it["ratingKey"])  # playing again puts it back in the continue hub, as on Plex
                     if t >= 0.9 * it.get("duration", DURATION):
                         it.pop("viewOffset", None)
                         it.setdefault("viewCount", 1)
@@ -475,21 +594,37 @@ class Handler(BaseHTTPRequestHandler):
 
     def pin(self, pin_id):
         created, code = PINS[pin_id]
-        return {"id": pin_id, "code": code, "product": "Plex2Luxe", "trusted": False, "expiresIn": 1800,
+        return {"id": pin_id, "code": code, "product": "PerfPlex", "trusted": False, "expiresIn": 1800,
                 "clientIdentifier": self.headers.get("X-Plex-Client-Identifier"),
                 "authToken": USER_TOKEN if time.time() - created >= 3 else None}  # linked 3 s after creation
 
+    def home_user(self, u):
+        return dict(u, username=u["title"].lower(), hasPassword=u["protected"], guest=False,
+                    restrictionProfile="little_kid" if u["restricted"] else None,
+                    thumb=f"http://{self.headers.get('Host')}/users/{u['uuid']}/avatar")
+
     def section(self, key, q):
-        items = [ITEMS[rk] for rk in SECTIONS.get(key, [])]
-        sort = q.get("sort", "")
-        if sort.startswith("addedAt"):
-            items.sort(key=lambda it: it["addedAt"], reverse=sort.endswith(":desc"))
-        else:
-            items.sort(key=lambda it: sort_key(it["title"]))
+        items = sorted((ITEMS[rk] for rk in SECTIONS.get(key, [])), key=lambda it: sort_key(it["title"]))
+        for name, pred in FILTERS.items():
+            if name in q:
+                items = [it for it in items if pred(it) == (q[name] == "1")]  # only the literal 1 is true
+        if q.get("genre"):
+            ids = set(q["genre"].split(","))  # a comma is OR
+            items = [it for it in items if ids & {str(g["id"]) for g in it["Genre"]}]
+        if "decade" in q:
+            if not q["decade"].isdigit():
+                return self.send(500, {"error": "bad decade"})
+            items = [it for it in items if int(q["decade"]) <= it["year"] < int(q["decade"]) + 10]
+        # Stable sorts, last key first, so "year:desc,titleSort" chains; titleSort is the tie-breaker.
+        for spec in reversed((q.get("sort") or "titleSort").split(",")):
+            field, *mods = spec.split(":")
+            if field not in SORTABLE or not set(mods) <= {"asc", "desc", "nullsLast"}:
+                return self.send(500, {"error": "unknown sort " + spec})  # the real PMS answers 500 too
+            items.sort(key=lambda it: sort_value(it, field), reverse="desc" in mods)
         start = int(q.get("X-Plex-Container-Start") or self.headers.get("X-Plex-Container-Start") or 0)
         size = q.get("X-Plex-Container-Size") or self.headers.get("X-Plex-Container-Size")
         page = items[start:start + int(size)] if size is not None else items[start:]
-        self.send(200, mc(size=len(page), totalSize=len(items), offset=start, Metadata=[brief(it) for it in page]))
+        self.send(200, mc(size=len(page), totalSize=len(items), offset=start, Metadata=[view(it) for it in page]))
 
     def poster(self, q):
         w = min(max(int(float(q.get("width") or 300)), 16), 1920)
@@ -506,7 +641,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Fake plex.tv + Plex Media Server for Plex2Luxe tests")
+    ap = argparse.ArgumentParser(description="Fake plex.tv + Plex Media Server for PerfPlex tests")
     ap.add_argument("--port", type=int, default=32400)
     port = ap.parse_args().port
     ensure_media()

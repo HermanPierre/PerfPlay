@@ -74,6 +74,17 @@ FocusScope {
         }));
     }
 
+    // A fresh login on a Plex Home account asks "Qui regarde ?" first.
+    function checkProfiles() {
+        wait("Recherche des profils…");
+        Plex.homeUsers(guard(function (err, users) {
+            if ((users || []).length > 1)
+                stack.clear("pages/ProfilePage.qml");
+            else
+                findServers();
+        }));
+    }
+
     function showList() {
         phase = "list";
         hint = "OK = se connecter";
@@ -102,7 +113,7 @@ FocusScope {
                 else if (err)
                     fail("Impossible de vérifier le code.\n" + err, newPin);
                 else if (token)
-                    findServers();
+                    checkProfiles();
                 else
                     poll.start();
             }));
@@ -137,7 +148,7 @@ FocusScope {
 
     Column {
         anchors.centerIn: parent
-        width: 1160
+        width: parent.width - 80
         spacing: 40
 
         Text {
@@ -170,7 +181,7 @@ FocusScope {
             spacing: 8
             model: servers
             boundsBehavior: Flickable.StopAtBounds
-            highlightMoveDuration: 150
+            highlightMoveDuration: 0
             delegate: Rectangle {
                 id: row
                 width: 600

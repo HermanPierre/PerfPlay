@@ -51,6 +51,7 @@ Application {
             clientId: s.clientId,
             userToken: s.userToken,
             server: s.server,
+            profile: s.profile,
             plexTv: arg("plex-tv") || "https://plex.tv",
             setTimeout: setTimeout,
             clearTimeout: clearTimeout,
