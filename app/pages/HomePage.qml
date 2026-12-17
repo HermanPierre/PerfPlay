@@ -249,9 +249,11 @@ FocusScope {
                 y: 20
                 width: lt.width - 40
                 text: model.title
+                wrapMode: Text.WordWrap   // long names ("Téléchargements", "Toutes les bibliothèques") on 2 lines
+                maximumLineCount: 2
                 elide: Text.ElideRight
                 color: lt.activeFocus ? "black" : "white"
-                font.pixelSize: 32
+                font.pixelSize: 28
                 font.bold: true
             }
             Text {
