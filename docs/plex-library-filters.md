@@ -1,4 +1,4 @@
-# Plex library sort and filter reference (Plex2Luxe)
+# Plex library sort and filter reference (PerfPlay)
 
 Checked Dec 2026. Scope: `GET /library/sections/{key}/all` for movie (`type=1`) and show (`type=2`) sections, JSON (`Accept: application/json`).
 Headers, tokens and Metadata fields are in `docs/plex-api.md`. Citations in `[tags]` resolve in Sources. **UNVERIFIED** marks a fact no source confirmed.

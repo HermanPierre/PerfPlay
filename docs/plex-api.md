@@ -1,4 +1,4 @@
-# Plex HTTP API reference for PerfPlex (Freebox Player, QML XHR)
+# Plex HTTP API reference for PerfPlay (Freebox Player, QML XHR)
 
 The doc was checked in Dec 2026 against the official PMS OpenAPI spec v1.2.5 and the code of clients that work today.
 Citations in `[tags]` resolve in the Sources section at the end. **UNVERIFIED** marks a fact no source confirmed.
@@ -9,7 +9,7 @@ Box limits (codecs, no track selection in Qt 5 `MediaPlayer`, HLS unknown) come 
 |---|---|---|
 | `Accept` | `application/json` | PMS answers XML unless JSON is asked for. "New applications should use JSON" [PMS] |
 | `X-Plex-Client-Identifier` | UUID generated once and persisted | "Typically required" on PMS calls, and sent on every plex.tv call in the docs [PMS][auth] |
-| `X-Plex-Product` / `X-Plex-Version` | `PerfPlex` / app version | Shown in the user's Authorized Devices [auth] |
+| `X-Plex-Product` / `X-Plex-Version` | `PerfPlay` / app version | Shown in the user's Authorized Devices [auth] |
 | `X-Plex-Platform` / `X-Plex-Platform-Version` | `Freebox` / firmware | On transcode calls send `Generic`, as Plezy does [plezy] (§6a) |
 | `X-Plex-Device` / `X-Plex-Device-Name` | `Freebox Player` / `Freebox Player (Salon)` | Device-Name is UTF-8 [PMS] |
 | `X-Plex-Token` | plex.tv: the user token. PMS: that server's `accessToken` (§3) | [auth] |
@@ -20,7 +20,7 @@ Box limits (codecs, no track selection in Qt 5 `MediaPlayer`, HLS unknown) come 
 
 ## 2. TV PIN login (legacy token, no crypto needed)
 1. `POST https://plex.tv/api/v2/pins` with **no `strong` param**, which gives the short 4-character code for plex.tv/link. `strong=true` gives a long code meant for the OAuth URL, not for typing [auth][myplex `MyPlexPinLogin._getCode`].
-   Response: `{"id":564964751,"code":"A1B2","product":"PerfPlex","trusted":false,"qr":"...","clientIdentifier":"...","expiresIn":...,"createdAt":"...","expiresAt":"...","authToken":null,"newRegistration":...}` [lp-spec].
+   Response: `{"id":564964751,"code":"A1B2","product":"PerfPlay","trusted":false,"qr":"...","clientIdentifier":"...","expiresIn":...,"createdAt":"...","expiresAt":"...","authToken":null,"newRegistration":...}` [lp-spec].
 2. Show "Go to **plex.tv/link** and enter `A1B2`". Docs: "For 4-digit pins, you need to use the link page: `https://plex.tv/link/?pin=<code>`" [auth].
 3. Poll `GET https://plex.tv/api/v2/pins/{id}` once per second [auth]. Plezy backs off from 1 s to 5 s, and treats `404`/`410` as expired, then creates a new PIN [plezy-auth]. Done when `authToken` is non-null. Stop at `expiresIn` seconds. The short PIN's exact lifetime is **UNVERIFIED** ("much shorter" [auth]), so read `expiresIn`.
 4. Check the token on every start with `GET https://plex.tv/api/v2/user`. `200` means valid. `401` means discard it and log in again. Any other status, or no network, does **not** mean the token is invalid [auth].
@@ -74,7 +74,7 @@ Box limits (codecs, no track selection in Qt 5 `MediaPlayer`, HLS unknown) come 
 `GET /video/:/transcode/universal/decision?<exactly the start params of §6b>` with `Accept: application/json` [PMS]. Plezy and plex-for-kodi build both URLs from the same params [plezy][p4k].
 - Response `MediaContainer`: `generalDecisionCode/Text`, `directPlayDecisionCode/Text`, `transcodeDecisionCode/Text`, `mdeDecisionCode`, then `Metadata[0].Media[0].{container,protocol,Part[0].{decision,Stream[].decision}}`, where decision is `directplay|copy|transcode|burn`. Codes: "1xxx playback can succeed, 2xxx general error (such as insufficient bandwidth), 3xxx errors in direct play, 4xxx errors in transcodes" [PMS]. Example: `1001` "Direct play not available; Conversion OK" [PMS]. Plezy treats any code ≥ 2000 as a failure [plezy].
 - Spec: `X-Plex-Client-Profile-Name=Generic` "generally should only be used to specify the Generic profile". `X-Plex-Client-Profile-Extra` holds directives joined with `+`, and the whole value is URL-encoded [profile]. **Generic has no transcode targets**: without one the server answers `4005` [plezy]. Encode `(`, `)` and `*` as `%28`, `%29`, `%2A` [plezy].
-- PerfPlex profile, built from the codecs in docs/freebox-player.md and the grammar in [profile]. Its exact effect on Generic is **UNVERIFIED**, so log the decision text:
+- PerfPlay profile, built from the codecs in docs/freebox-player.md and the grammar in [profile]. Its exact effect on Generic is **UNVERIFIED**, so log the decision text:
 ```
 add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mpegts&videoCodec=h264&audioCodec=aac,ac3)
 +add-direct-play-profile(type=videoProfile&container=mkv,mp4,mov,mpegts,avi&videoCodec=h264,mpeg2video,vc1,mpeg4&audioCodec=aac,ac3,eac3,mp3&subtitleCodec=*)

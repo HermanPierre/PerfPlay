@@ -1,7 +1,7 @@
 {
-    "name": "PerfPlex",
-    "identifier": "com.example.perfplex",
-    "description": "PerfPlex : lecteur Plex ultra fluide pour Freebox Player",
+    "name": "PerfPlay",
+    "identifier": "io.github.hermanpierre.perfplay",
+    "description": "PerfPlay : lecteur ultra fluide pour vos serveurs Plex, sur Freebox Player",
     "capabilities": {
         "net_lan": "required",
         "net_wan": "required"

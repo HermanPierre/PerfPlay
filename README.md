@@ -1,4 +1,4 @@
-# PerfPlex
+# PerfPlay
 
 Lecteur Plex ultra fluide pour Freebox Player (Révolution / Delta). QML sur Qt 5, aucune animation,
 lecture directe quand la box sait décoder, sinon transcodage par le serveur Plex (sous-titres incrustés).
@@ -9,7 +9,7 @@ lecture directe quand la box sait décoder, sinon transcodage par le serveur Ple
 
 ```bash
 brew install qt@5
-git clone --recursive https://github.com/HermanPierre/PerfPlex.git && cd PerfPlex
+git clone --recursive https://github.com/HermanPierre/PerfPlay.git && cd PerfPlay
 python3 tools/fbx.py setup
 ```
 
