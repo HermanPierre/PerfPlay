@@ -193,7 +193,7 @@ FocusScope {
         if ((k === Qt.Key_Menu || k === Qt.Key_M) && grid.activeFocus && grid.currentIndex >= 0) {
             event.accepted = true;
             itemMenu.open(items.get(grid.currentIndex));
-        } else if ((k === Qt.Key_Search || k === Qt.Key_Slash) && (grid.activeFocus || bar.activeFocus)) {
+        } else if ((k === Qt.Key_Info || k === Qt.Key_Slash) && (grid.activeFocus || bar.activeFocus)) {
             event.accepted = true;
             stack.push("pages/SearchPage.qml");
         }

@@ -353,7 +353,7 @@ fakeplex: `/hubs/search` matching titles (case and accent insensitive) across mo
   handled, and only when the TextInput did not consume them.
 
 ### Entry points
-- Blue key (`Key_Search`, keyboard `/`) on Home and in a Library opens SearchPage.
+- Yellow key (`Key_Info`, keyboard `/`) on Home and in a Library opens SearchPage. Blue (`Key_Search`) is taken by the box for its own search.
 - Home: a "Rechercher" tile first in the "Bibliothèques" row (OK → SearchPage).
 
 ### Done by the lead (commit d211d9b): library sort/filter — library owner: keep it, do not rewrite
