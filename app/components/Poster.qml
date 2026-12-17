@@ -10,6 +10,7 @@ Rectangle {
     property string title
     property real progress: 0   // 0..1, 0 = no bar
     property bool watched: false
+    signal imageDone()
 
     width: 150
     height: 225
@@ -33,6 +34,7 @@ Rectangle {
         cache: true
         smooth: false
         fillMode: Image.PreserveAspectCrop
+        onStatusChanged: if (status === Image.Ready || status === Image.Error) root.imageDone()
     }
 
     Rectangle {

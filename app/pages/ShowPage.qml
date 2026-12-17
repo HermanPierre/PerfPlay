@@ -7,6 +7,7 @@ FocusScope {
     id: page
     property var stack
     property string ratingKey
+    property string seasonKey       // season to open on (from an episode's "Saisons et épisodes")
     property bool alive: true
     property var show: ({})
     property var seasons: []
@@ -57,7 +58,10 @@ FocusScope {
                     var s = seasons[i];
                     seasonModel.append({ name: s.index == 0 ? "Spéciaux" : s.index ? "Saison " + s.index : (s.title || "") });
                 }
-                seasonList.currentIndex = 0;    // a hidden ListView (single season) never sets it itself
+                var si = 0;
+                for (var j = 0; j < seasons.length; ++j)
+                    if (String(seasons[j].ratingKey) === seasonKey) si = j;
+                seasonList.currentIndex = si;   // a hidden ListView (single season) never sets it itself
                 (multi ? seasonList : episodeList).forceActiveFocus();
             });
         });
@@ -112,7 +116,7 @@ FocusScope {
         } else if (seasonList.activeFocus) {
             if (episodeModel.count) episodeList.forceActiveFocus();
         } else if (episodes[episodeList.currentIndex]) {
-            stack.push("pages/DetailPage.qml", { ratingKey: episodes[episodeList.currentIndex].ratingKey });
+            stack.push("pages/DetailPage.qml", { ratingKey: episodes[episodeList.currentIndex].ratingKey, fromShow: true });
         }
     }
     Keys.onPressed: {
@@ -124,6 +128,15 @@ FocusScope {
     }
     Keys.onLeftPressed: if (multi) seasonList.forceActiveFocus()
     Keys.onRightPressed: if (episodeModel.count) episodeList.forceActiveFocus()
+
+    // Series art behind the lists, darkened like DetailPage so the text stays readable.
+    Image {
+        anchors.fill: parent
+        source: Plex.imageUrl(show.art, width, height)
+        sourceSize.width: width; sourceSize.height: height
+        asynchronous: true; cache: true; smooth: false; fillMode: Image.PreserveAspectCrop
+    }
+    Rectangle { anchors.fill: parent; color: "#101014"; opacity: 0.8 }
 
     Text {
         x: 60; y: 36; width: parent.width - 120

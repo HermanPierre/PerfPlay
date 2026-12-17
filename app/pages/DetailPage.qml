@@ -15,6 +15,7 @@ FocusScope {
     property var retry: null
     property string picker: ""      // "", "audio" or "subs"
     property bool burn: false
+    property bool fromShow: false   // pushed by ShowPage: "Saisons et épisodes" just goes back to it
 
     anchors.fill: parent
     Component.onCompleted: load()
@@ -40,6 +41,9 @@ FocusScope {
             refresh();
             buttons.currentIndex = 0;
             buttons.forceActiveFocus();
+            Plex.applyShowTracks(m, function (e2, changed) {   // same languages as the last episode of this show
+                if (self.alive && changed && self.item === m) self.refresh();
+            });
         });
     }
 
@@ -76,6 +80,7 @@ FocusScope {
         buttonModel.append({ act: "start", label: off ? "Lire depuis le début" : "Lire" });
         if (a) buttonModel.append({ act: "audio", label: "Audio : " + trackName(a) });
         if (streams(3).length) buttonModel.append({ act: "subs", label: "Sous-titres : " + (s ? trackName(s) : "Aucun") });
+        if (item.type === "episode" && item.grandparentRatingKey) buttonModel.append({ act: "show", label: "Saisons et épisodes" });
         buttons.currentIndex = Math.min(Math.max(i, 0), buttonModel.count - 1);
         burn = !!s;
     }
@@ -112,6 +117,7 @@ FocusScope {
                 if (st.streamType == 2) st.selected = String(st.id) === audio;
                 if (st.streamType == 3) st.selected = String(st.id) === sub;
             });
+            Plex.rememberTracks(item);
             message = "";
             retry = null;
             refresh();
@@ -133,6 +139,10 @@ FocusScope {
         var act = buttons.currentIndex < 0 ? "" : buttonModel.get(buttons.currentIndex).act;
         if (act === "audio" || act === "subs")
             openPicker(act);
+        else if (act === "show" && fromShow)
+            stack.pop();
+        else if (act === "show")
+            stack.push("pages/ShowPage.qml", { ratingKey: String(item.grandparentRatingKey), seasonKey: String(item.parentRatingKey || "") });
         else if (act)
             stack.push("pages/PlayerPage.qml", { item: item, offsetMs: act === "resume" ? parseInt(item.viewOffset) : 0 });
     }

@@ -171,6 +171,7 @@ FocusScope {
                 if (s.streamType == type)
                     s.selected = s.id == e.id;
             });
+            Plex.rememberTracks(item);
             rev++;
             start(at);
         });
@@ -260,7 +261,8 @@ FocusScope {
     onMenuTabChanged: buildMenu()
     Component.onCompleted: {
         showOsd();
-        start(offsetMs);
+        var self = page;   // entry points that skip DetailPage (item menu "Reprendre") get the show's languages too
+        Plex.applyShowTracks(item, function () { if (self.alive) self.start(self.offsetMs); });
     }
     Component.onDestruction: {
         endSession();

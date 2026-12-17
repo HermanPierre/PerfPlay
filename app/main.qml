@@ -52,6 +52,7 @@ Application {
             userToken: s.userToken,
             server: s.server,
             profile: s.profile,
+            trackPrefs: s.trackPrefs,
             plexTv: arg("plex-tv") || "https://plex.tv",
             setTimeout: setTimeout,
             clearTimeout: clearTimeout,

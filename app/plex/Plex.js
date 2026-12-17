@@ -9,6 +9,7 @@ var cfg = {};
 var clientId = "", userToken = "", server = null, profile = "";
 var hlsBroken = false;
 var pending = [];     // cancel functions of in-flight requests
+var trackPrefs = {};  // profile|showKey -> {a: audio language, s: subtitle language or null = none, f: forced}
 var selections = {};  // partId -> {2: audioStreamID, 3: subtitleStreamID} from the last selectStreams()
 
 function uuid() {
@@ -136,6 +137,7 @@ function init(c) {
     userToken = cfg.userToken || "";
     server = cfg.server || null;
     profile = cfg.profile || "";
+    trackPrefs = cfg.trackPrefs || {};
     if (!clientId) {
         clientId = uuid();
         save();
@@ -143,7 +145,7 @@ function init(c) {
 }
 
 function state() {
-    return { clientId: clientId, userToken: userToken, server: server, profile: profile };
+    return { clientId: clientId, userToken: userToken, server: server, profile: profile, trackPrefs: trackPrefs };
 }
 
 function logout() {
@@ -151,6 +153,7 @@ function logout() {
     server = null;
     profile = "";
     selections = {};
+    trackPrefs = {};
     save();
 }
 
@@ -490,6 +493,45 @@ function selectStreams(partId, audioStreamID, subtitleStreamID, cb) {
             }
             if (cb) cb(err, !err);
         });
+}
+
+// Language choice per show and profile: episode 2 starts with the audio and subtitles picked on episode 1.
+// shortcut: one entry per show kept forever (a few bytes each), prune if the saved state ever gets big.
+function streamLang(s) { return s.languageCode || s.language || ""; }
+function partStreams(item) { return (((((item || {}).Media || [])[0] || {}).Part || [])[0] || {}).Stream || []; }
+function prefKey(item) {
+    return item && item.type === "episode" && item.grandparentRatingKey ? profile + "|" + item.grandparentRatingKey : "";
+}
+
+function rememberTracks(item) {
+    var key = prefKey(item), st = partStreams(item);
+    if (!key) return;
+    var a = st.filter(function (s) { return s.streamType == 2 && s.selected; })[0];
+    var sub = st.filter(function (s) { return s.streamType == 3 && s.selected; })[0];
+    trackPrefs[key] = { a: a ? streamLang(a) : "", s: sub ? streamLang(sub) : null, f: !!(sub && sub.forced) };
+    save();
+}
+
+// cb(err, changed): selects the remembered languages on this episode (server side, like selectStreams)
+// and mirrors them on item's streams. No request when the episode already matches.
+function applyShowTracks(item, cb) {
+    var p = trackPrefs[prefKey(item)], part = ((((item || {}).Media || [])[0] || {}).Part || [])[0], st = partStreams(item);
+    if (!p || !part) return cb(null, false);
+    var of = function (type) { return st.filter(function (s) { return s.streamType == type; }); };
+    var curA = of(2).filter(function (s) { return s.selected; })[0], curS = of(3).filter(function (s) { return s.selected; })[0];
+    var a = p.a && (!curA || streamLang(curA) !== p.a) ? of(2).filter(function (s) { return streamLang(s) === p.a; })[0] : null;
+    var want = p.s === null ? null
+        : of(3).filter(function (s) { return streamLang(s) === p.s && !!s.forced === p.f; })[0]
+          || of(3).filter(function (s) { return streamLang(s) === p.s; })[0];
+    var subChange = p.s === null ? !!curS : !!want && want !== curS && !(curS && streamLang(curS) === p.s && !!curS.forced === p.f);
+    if (!a && !subChange) return cb(null, false);
+    selectStreams(part.id, a ? a.id : undefined, subChange ? (want ? want.id : 0) : undefined, function (err) {
+        if (!err) st.forEach(function (s) {
+            if (a && s.streamType == 2) s.selected = s === a;
+            if (subChange && s.streamType == 3) s.selected = s === want;
+        });
+        cb(err, !err);
+    });
 }
 
 function timeline(item, playState, timeMs, session) {

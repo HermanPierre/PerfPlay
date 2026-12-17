@@ -13,6 +13,10 @@ FocusScope {
     readonly property string loadingText: "Chargement…"
     readonly property int rowHeight: 320
     readonly property int libHeight: 210
+    // Home appears only once every first-load row (and its visible posters) is in: no half-filled screen.
+    property bool ready: false
+    property int pending: 0        // first-load rows still waiting for their answer
+    property int imgWait: 0        // posters created before ready, image not settled yet
 
     anchors.fill: parent
     Component.onDestruction: alive = false
@@ -44,7 +48,8 @@ FocusScope {
             thumb: String((ep && m.grandparentThumb) || m.thumb || ""),
             progress: m.viewOffset && m.duration ? m.viewOffset / m.duration : 0,
             sub: m.sub || "",
-            search: m.type === "search"
+            search: m.type === "search",
+            watched: m.type === "show" ? m.leafCount > 0 && m.viewedLeafCount >= m.leafCount : m.viewCount > 0
         };
     }
 
@@ -59,6 +64,8 @@ FocusScope {
     }
 
     function fill(rid, err, list) {
+        if (!ready && --pending <= 0)
+            settleTimer.start();
         var i = findRow(rid);
         if (i < 0) {
             // Only "Reprendre" comes back after being removed (refresh in activated()).
@@ -92,6 +99,8 @@ FocusScope {
     }
 
     function load(rid) {
+        if (!ready)
+            ++pending;
         var self = page;   // after destruction, context lookups (alive, page) throw ReferenceError
         var i = findRow(rid);
         if (i >= 0 && rows.get(i).rowStatus !== "")
@@ -209,7 +218,9 @@ FocusScope {
             title: model.title
             thumb: model.thumb
             progress: model.progress
-            watched: model.type === "show" ? model.leafCount > 0 && model.viewedLeafCount >= model.leafCount : model.viewCount > 0
+            watched: model.watched
+            Component.onCompleted: if (!page.ready && thumb) ++page.imgWait
+            onImageDone: if (!page.ready) --page.imgWait
         }
     }
 
@@ -388,6 +399,29 @@ FocusScope {
                 menu.visible = false;
                 rowsView.forceActiveFocus();
             }
+        }
+    }
+
+    // Rows are built and posters load under this cover; delegates exist so their images really start.
+    Timer {
+        id: settleTimer
+        interval: 100
+        repeat: true
+        property int ticks: 0
+        onTriggered: if (page.imgWait <= 0 || ++ticks >= 25) {   // shortcut: 2.5 s cap so one slow poster never blocks Home
+            page.ready = true;
+            stop();
+        }
+    }
+    Rectangle {
+        anchors.fill: parent
+        visible: !page.ready
+        color: "#101014"
+        Text {
+            anchors.centerIn: parent
+            text: page.loadingText
+            color: "#b4b4bc"
+            font.pixelSize: 28
         }
     }
 }

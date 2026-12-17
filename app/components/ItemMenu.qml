@@ -124,7 +124,7 @@ Item {
     Rectangle {
         anchors.centerIn: parent
         width: Math.min(640, root.width - 80)
-        height: list.height + 134
+        height: list.height + (root.message !== "" ? 134 : 98)   // the message line only takes room when there is one
         radius: 8
         color: "#202026"
         border.color: "#E5A00D"
