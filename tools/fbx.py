@@ -6,7 +6,7 @@ github.com/fbx/freebox-qtcreator-plugin (remote/, ssdp/, http/).
   fbx.py setup                                    fetch Free's SDK (git submodules) + desktop overlay
   fbx.py local    APP_DIR [--entry E] [-- ARGS]   run the app on this Mac (Qt 5 qmlscene)
   fbx.py discover                                 list Players with developer mode on
-  fbx.py run      APP_DIR [--host IP] [--entry E] [--wait]
+  fbx.py run      APP_DIR [--host IP] [--entry E] [--wait] [--url BASE]
                                                   run the app on the Player, stream its logs
   fbx.py package  APP_DIR [-o OUT]                build the FreeStore archive (.tar.gz)
 """
@@ -135,22 +135,28 @@ def pipe(host, port, out):
             out.flush()
 
 
-def start_on_player(host, app, entry, wait):
-    """Serve APP over HTTP and ask the Player to load it. Returns (server, result)."""
-    with socket.create_connection((host, PLAYER_PORT), timeout=3) as s:
-        me = s.getsockname()[0]  # our address as the Player sees it
-    httpd = http.server.ThreadingHTTPServer(
-        (me, 0), functools.partial(NoCacheHandler, directory=str(app)))
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    params = {"manifest_url": f"http://{me}:{httpd.server_address[1]}/manifest.json",
-              "entry_point": entry, "wait": wait}
+def start_on_player(host, app, entry, wait, base_url=None):
+    """Ask the Player to load the app from BASE_URL, or else serve APP over HTTP from this Mac.
+    Returns (server or None, result)."""
+    httpd = None
+    if base_url:  # e.g. raw GitHub: no incoming connection to this Mac (firewalls that block them)
+        manifest_url = base_url.rstrip("/") + "/manifest.json"
+    else:
+        with socket.create_connection((host, PLAYER_PORT), timeout=3) as s:
+            me = s.getsockname()[0]  # our address as the Player sees it
+        httpd = http.server.ThreadingHTTPServer(
+            (me, 0), functools.partial(NoCacheHandler, directory=str(app)))
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        manifest_url = f"http://{me}:{httpd.server_address[1]}/manifest.json"
+    params = {"manifest_url": manifest_url, "entry_point": entry, "wait": wait}
     body = json.dumps({"jsonrpc": "2.0", "method": "debug_qml_app", "params": params, "id": "0"})
     req = urllib.request.Request(f"http://{host}:{PLAYER_PORT}/pub/devel", body.encode(),
                                  {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=10) as resp:
         rep = json.load(resp)
     if "error" in rep:
-        httpd.shutdown(); httpd.server_close()
+        if httpd:
+            httpd.shutdown(); httpd.server_close()
         sys.exit(f"Player refused: {rep['error']}")
     return httpd, rep["result"]
 
@@ -161,7 +167,7 @@ def cmd_run(a):
     host = a.host or next(iter(discover()), None)
     if not host:
         sys.exit("No Player found (developer mode on?). Pass --host IP to skip discovery.")
-    httpd, r = start_on_player(host, app, entry, a.wait)
+    httpd, r = start_on_player(host, app, entry, a.wait, a.url)
     print(f"Running on {host} (QML debugger port {r['qml_port']}). Ctrl+C to stop.", file=sys.stderr)
     err = threading.Thread(target=pipe, args=(host, r["stderr_port"], sys.stderr), daemon=True)
     err.start()
@@ -169,7 +175,8 @@ def cmd_run(a):
         pipe(host, r["stdout_port"], sys.stdout)  # returns when the app exits
     except KeyboardInterrupt:
         pass
-    httpd.shutdown(); httpd.server_close()
+    if httpd:
+        httpd.shutdown(); httpd.server_close()
 
 
 def cmd_package(a):
@@ -198,6 +205,7 @@ def main(argv=None):
     p = sub.add_parser("discover"); p.set_defaults(f=cmd_discover)
     p = sub.add_parser("run"); p.add_argument("app"); p.add_argument("--host"); p.add_argument("--entry")
     p.add_argument("--wait", action="store_true", help="wait for the QML debugger before starting")
+    p.add_argument("--url", help="base URL the Player loads the app from (e.g. raw GitHub) instead of this Mac")
     p.set_defaults(f=cmd_run)
     p = sub.add_parser("package"); p.add_argument("app"); p.add_argument("-o", "--out"); p.set_defaults(f=cmd_package)
     a = ap.parse_args(argv)

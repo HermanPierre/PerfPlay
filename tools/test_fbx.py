@@ -64,7 +64,7 @@ class Test(unittest.TestCase):
         out = io.StringIO()
         real_stdout, sys.stdout = sys.stdout, out
         try:
-            fbx.cmd_run(SimpleNamespace(app=str(APP), host="127.0.0.1", entry=None, wait=False))
+            fbx.cmd_run(SimpleNamespace(app=str(APP), host="127.0.0.1", entry=None, wait=False, url=None))
         finally:
             sys.stdout = real_stdout
             player.shutdown()

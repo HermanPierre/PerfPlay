@@ -163,6 +163,9 @@ Facts: docs/plex-library-filters.md (sort/filter params), Plex Home API below.
 | `app/pages/LibraryPage.qml` | library |
 | `tools/fakeplex.py` | fakeplex |
 | `app/pages/LoginPage.qml`, `app/pages/HomePage.qml`, `app/pages/ProfilePage.qml` | profiles |
+| `app/components/Poster.qml`, `app/pages/ShowPage.qml`, `app/pages/DetailPage.qml`, `app/pages/PlayerPage.qml` | perf |
+
+The app is now named **PerfPlex** (was Plex2Luxe): every owner renames it in its own files (X-Plex-Product "PerfPlex", UI texts, fixtures). `app/plex/Store.qml` belongs to api.
 
 ### Plex.js additions (api)
 ```
