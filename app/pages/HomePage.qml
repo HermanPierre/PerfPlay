@@ -291,6 +291,7 @@ FocusScope {
             Festive {
                 id: garland
                 width: parent.width
+                twinkle: rowsView.contentY < rowsView.originY + 70   // header (70 px) still on screen
             }
             Text {
                 id: serverName
@@ -300,14 +301,13 @@ FocusScope {
                 color: "#b4b4bc"
                 font.pixelSize: 24
             }
-            Text {
-                visible: garland.active
-                x: serverName.x + serverName.width + (serverName.width > 0 ? 28 : 0)
-                anchors.baseline: serverName.baseline
-                text: "Joyeux Noël"
-                color: "#E0B83A"
-                font.pixelSize: 22
-                font.italic: true
+            Image {   // gold script title, drawn at 1.5x by tools/make_festive.qml; not loaded when the theme is off
+                source: garland.active ? "../images/joyeux-noel.png" : ""
+                width: implicitWidth / 1.5
+                height: implicitHeight / 1.5
+                x: Math.max((parent.width - width) / 2, serverName.x + serverName.width + 24)   // centred, never over a long server name
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.verticalCenterOffset: 2
             }
             KeyHint {
                 anchors.right: parent.right
