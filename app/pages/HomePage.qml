@@ -199,6 +199,9 @@ FocusScope {
         } else if (event.key === Qt.Key_Menu || event.key === Qt.Key_M) {
             openMenu();
             event.accepted = true;
+        } else if (hasProfiles && (event.key === Qt.Key_Back || event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace)) {
+            stack.clear("pages/ProfilePage.qml");   // Back on Home of a Plex Home account: "Qui regarde ?", not quit
+            event.accepted = true;
         }
     }
 

@@ -127,7 +127,7 @@ FocusScope {
                 anchors { horizontalCenter: parent.horizontalCenter; top: avatar.bottom; topMargin: 14 }
                 width: 190
                 horizontalAlignment: Text.AlignHCenter
-                elide: Text.ElideRight
+                wrapMode: Text.Wrap   // long names go to the next line, never "…"
                 text: modelData.title + (modelData.protected ? "  •  code" : "")
                 color: current ? "white" : "#b4b4bc"
                 font.pixelSize: 24
