@@ -25,6 +25,11 @@ Window {
         [0.07, 6, 4.5, 1], [0.19, 12, 6.0, 0], [0.31, 4, 4.0, 1], [0.5, 5, 7.5, 0],
         [0.69, 4, 4.0, 1], [0.81, 12, 6.0, 0], [0.93, 6, 4.5, 1]
     ]
+    // Snowflakes: x (fraction), y, radius; kept off the stars, the title and the header texts.
+    readonly property var flakes: [
+        [0.025, 12, 3.0], [0.13, 18, 4.0], [0.25, 9, 2.6], [0.375, 16, 3.4], [0.425, 7, 2.4],
+        [0.575, 7, 2.4], [0.625, 16, 3.4], [0.75, 9, 2.6], [0.87, 18, 4.0], [0.975, 12, 3.0]
+    ]
     readonly property string out: Qt.resolvedUrl("../app/images/").toString().replace("file://", "")
     property int saved: 0
     onSavedChanged: if (saved === 3) Qt.quit()
@@ -59,6 +64,9 @@ Window {
             ctx.arc(dx, dy, bright ? 0.7 : 0.5, 0, 2 * Math.PI);
             ctx.fill();
         }
+        // Small silver snowflakes between the stars, mirrored; half of them brighter in each state.
+        for (var f = 0; f < flakes.length; ++f)
+            flake(ctx, flakes[f][0] * gw, flakes[f][1], flakes[f][2], f % 2 === phase ? 0.9 : 0.4, f * 0.37);
         for (var k = 0; k < stars.length; ++k) {
             var st = stars[k], x = st[0] * gw, cy = lineY + st[1] + st[2];
             ctx.strokeStyle = "rgba(222,190,115,0.85)";
@@ -71,6 +79,32 @@ Window {
             if (st[3] === phase)
                 glint(ctx, x + st[2] * 0.75, cy - st[2] * 0.8, st[2] * 1.7);
         }
+        ctx.restore();
+    }
+
+    // Six-armed snowflake: each arm with one pair of short side branches.
+    function flake(ctx, x, y, r, alpha, turn) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(turn);
+        ctx.strokeStyle = "rgba(236,242,255," + alpha + ")";
+        ctx.lineWidth = r > 3 ? 0.8 : 0.65;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        for (var i = 0; i < 6; ++i) {
+            var a = i * Math.PI / 3, c = Math.cos(a), s2 = Math.sin(a), bx = c * r * 0.55, by = s2 * r * 0.55, b = r * 0.32;
+            ctx.moveTo(0, 0);
+            ctx.lineTo(c * r, s2 * r);
+            ctx.moveTo(bx, by);
+            ctx.lineTo(bx + Math.cos(a + 0.8) * b, by + Math.sin(a + 0.8) * b);
+            ctx.moveTo(bx, by);
+            ctx.lineTo(bx + Math.cos(a - 0.8) * b, by + Math.sin(a - 0.8) * b);
+        }
+        ctx.stroke();
+        ctx.fillStyle = "rgba(255,255,255," + alpha + ")";
+        ctx.beginPath();
+        ctx.arc(0, 0, 0.6, 0, 2 * Math.PI);
+        ctx.fill();
         ctx.restore();
     }
 
