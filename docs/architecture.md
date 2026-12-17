@@ -170,7 +170,7 @@ The app is now named **PerfPlay** (was PerfPlay): every owner renames it in its 
 ### Plex.js additions (api)
 ```
 homeUsers(cb)                 // GET {plexTv}/api/v2/home/users → body.users[] → [{uuid, title, thumb, protected, admin}]
-                              // (title || username); ANY error or no Plex Home → cb(null, []) (profiles are optional)
+                              // (title || username); no Plex Home → cb(null, []); error → cb(err, []) (ProfilePage then refuses to guess)
 switchUser(uuid, pin, cb)     // POST {plexTv}/api/v2/home/users/{uuid}/switch (+ ?pin= when pin non-empty)
                               // success: userToken = body.authToken, server = null, profile = body.title, save(), cb(null)
                               // HTTP 401/403/422 → cb("PIN"); anything else → cb(French message)

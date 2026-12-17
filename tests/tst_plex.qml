@@ -401,10 +401,27 @@ TestCase {
         verify(Plex.state().userToken !== s.userToken, "one token per profile");
 
         s = Plex.state();
-        initPlex({ clientId: s.clientId, userToken: s.userToken, server: null, profile: s.profile, plexTv: "http://127.0.0.1:1" });
+        var down = base + "/down";   // plex.tv failing (404); a closed port hangs Qt's XHR until the 10 s timeout
+        initPlex({ clientId: s.clientId, userToken: s.userToken, server: null, profile: s.profile, plexTv: down });
         compare(Plex.state().profile, "Enfants", "profile restored by init");
-        compare(ok(function (cb) { Plex.homeUsers(cb); }).length, 0, "no Plex Home / error → []");
+        fails(function (cb) { Plex.homeUsers(cb); });   // plex.tv down is an error, not "no Plex Home"
+        // ...so the start gate never reopens a profile on its own: neither a token without server, nor the last profile.
+        compare(gate(), "", "token without server");
+        var srv = { uri: base, token: "fake-server-token", name: "S", machineIdentifier: "m" };
+        initPlex({ clientId: s.clientId, userToken: s.userToken, server: srv, profile: s.profile, plexTv: down });
+        compare(gate(), "", "last profile");
+        initPlex({ clientId: s.clientId, userToken: s.userToken, server: srv, profile: "", plexTv: down });
+        compare(gate(), "pages/HomePage.qml", "an account without profiles still starts offline");
         initPlex({ clientId: s.clientId, userToken: s.userToken, server: null, profile: s.profile });
+    }
+
+    // Opens ProfilePage on the current Plex state: the page it clears the stack to, or "" if it stays on its error.
+    function gate() {
+        var to = { url: "" };
+        var page = createTemporaryObject(Qt.createComponent("../app/pages/ProfilePage.qml"), tc,
+                                         { stack: { clear: function (u) { to.url = u; } } });
+        tryVerify(function () { return to.url || page.failed; }, 5000);
+        return to.url;
     }
 
     function test_14_logout() {

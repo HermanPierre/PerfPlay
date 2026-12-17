@@ -4,7 +4,7 @@
 Usage: python3 tools/fakeplex.py [--port 32400]
 Test media is generated once into tools/.fakeplex-cache/. Every request is recorded in memory:
 GET /_log returns [{method, path, query}], POST /_log/clear empties it.
-Plex Home profiles: Principal (admin), Ado (PIN 1234), Enfants (restricted).
+Plex Home profiles: Principal (admin), Ado (PIN 1234), Enfants (restricted: its tokens only see section 1).
 """
 import argparse
 import colorsys
@@ -29,6 +29,12 @@ PROFILES = [dict(id=1, uuid="fakeprincipal", title="Principal", admin=True, prot
             dict(id=2, uuid="fakeado", title="Ado", admin=False, protected=True, restricted=False),
             dict(id=3, uuid="fakeenfants", title="Enfants", admin=False, protected=False, restricted=True)]
 PROFILE_TOKENS = {"fake-token-" + u["uuid"] for u in PROFILES}  # accepted everywhere, as the spec asks
+# Server accessToken that /api/v2/resources gives each profile; Principal is the owner, so it keeps SERVER_TOKEN.
+SERVER_TOKENS = {u["uuid"]: SERVER_TOKEN if u["admin"] else "fake-server-token-" + u["uuid"] for u in PROFILES}
+PMS_TOKENS = set(SERVER_TOKENS.values()) | PROFILE_TOKENS
+TOKEN_PROFILE = {USER_TOKEN: "fakeprincipal", **{"fake-token-" + u: u for u in SERVER_TOKENS},
+                 **{t: u for u, t in SERVER_TOKENS.items()}}
+ALLOWED = {"fakeenfants": {"1"}}  # like a real PMS, a restricted profile's tokens only reach these sections
 HIDDEN = set()  # ratingKeys removed from the continue hub until played again
 DURATION = 60000  # every item plays the same 60 s test video
 LOCK = threading.RLock()
@@ -306,6 +312,13 @@ def leaves(rk):
     return [e for k in kids for e in leaves(k)] if kids else [rk]
 
 
+def tree(rk):
+    return [rk] + [d for k in CHILDREN.get(rk, []) for d in tree(k)]
+
+
+SECTION_OF = {rk: key for key, tops in SECTIONS.items() for top in tops for rk in tree(top)}  # part id == ratingKey
+
+
 GENRES = {100 + i: t for i, t in enumerate(["Action", "Animation", "Comédie", "Drame", "Policier", "Romance",
                                             "Science-fiction", "Thriller"])}
 for _rk, _it in ITEMS.items():
@@ -441,9 +454,17 @@ class Handler(BaseHTTPRequestHandler):
         elif p == "/identity" or p.startswith("/users/") or "/transcode/universal/session/" in p:
             need = None  # HLS variant/segment URLs are relative to start.m3u8, so they lose its query token
         else:
-            need = {SERVER_TOKEN} | PROFILE_TOKENS
+            need = PMS_TOKENS
         if need and token not in need:
             return self.send(401, {"error": "Unauthorized"})
+        allowed = ALLOWED.get(TOKEN_PROFILE.get(token)) if need is PMS_TOKENS else None
+        visible = lambda rk: allowed is None or SECTION_OF.get(rk) in allowed  # noqa: E731
+        if allowed is not None:  # any item (metadata, part, scrobble key, transcode path, poster url) or section
+            keys = re.findall(r"/library/(?:metadata|parts)/(\d+)", " ".join([p, *q.values()]))
+            keys += [q[k] for k in ("key", "ratingKey") if k in q]
+            secs = set(re.findall(r"/library/sections/(\w+)", p))
+            if not all(map(visible, keys)) or secs - allowed:
+                return self.send(401, {"error": "Unauthorized"})
 
         # plex.tv
         if p == "/api/v2/pins" and cmd == "POST":
@@ -472,8 +493,8 @@ class Handler(BaseHTTPRequestHandler):
             port = self.server.server_address[1]
             return self.send(200, [
                 {"name": "Serveur de test (Salon)", "product": "Plex Media Server", "provides": "server",
-                 "clientIdentifier": MACHINE_ID, "accessToken": SERVER_TOKEN, "owned": True, "presence": True,
-                 "httpsRequired": False, "publicAddressMatches": True, "relay": True, "connections": [
+                 "clientIdentifier": MACHINE_ID, "accessToken": SERVER_TOKENS[TOKEN_PROFILE[token]], "owned": True,
+                 "presence": True, "httpsRequired": False, "publicAddressMatches": True, "relay": True, "connections": [
                      # No real plex.direct names: probing them would hit the internet. https on this http port fails fast.
                      {"protocol": "https", "address": "127.0.0.1", "port": port, "uri": f"https://127.0.0.1:{port}",
                       "local": True, "relay": False, "IPv6": False},
@@ -486,7 +507,8 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/identity":
             return self.send(200, mc(size=0, machineIdentifier=MACHINE_ID, version="1.40.0.0000-fake"))
         if p == "/library/sections":
-            return self.send(200, mc(size=len(DIRECTORIES), Directory=DIRECTORIES))
+            dirs = [d for d in DIRECTORIES if allowed is None or d["key"] in allowed]
+            return self.send(200, mc(size=len(dirs), Directory=dirs))
         if m := re.fullmatch(r"/library/sections/(\w+)/all", p):
             return self.section(m[1], q)
         if m := re.fullmatch(r"/library/sections/(\w+)/(genre|decade)", p):
@@ -505,8 +527,8 @@ class Handler(BaseHTTPRequestHandler):
             limit = int(q["limit"]) if q.get("limit", "").isdigit() else 30
             hubs = []
             for kind, title in (("show", "Séries"), ("episode", "Épisodes"), ("movie", "Films")):
-                found = [it for it in ITEMS.values()
-                         if needle and it["type"] == kind and needle in sort_key(it["title"])][:limit]
+                found = [it for it in ITEMS.values() if needle and it["type"] == kind
+                         and needle in sort_key(it["title"]) and visible(it["ratingKey"])][:limit]
                 hubs.append(dict(hubIdentifier=kind, type=kind, title=title, size=len(found),
                                  **({"Metadata": [view(it) for it in found]} if found else {})))
             return self.send(200, mc(size=len(hubs), Hub=hubs))
@@ -537,7 +559,8 @@ class Handler(BaseHTTPRequestHandler):
                 ITEMS[m[1]]["updatedAt"] = int(time.time())
             return self.send(200)
         if p == "/hubs/continueWatching":
-            items = [view(it) for it in ITEMS.values() if it.get("viewOffset") and it["ratingKey"] not in HIDDEN]
+            items = [view(it) for it in ITEMS.values()
+                     if it.get("viewOffset") and it["ratingKey"] not in HIDDEN and visible(it["ratingKey"])]
             return self.send(200, mc(size=1, Hub=[dict(hubIdentifier="home.continue", key="/hubs/home/continueWatching",
                                                        title="Reprendre", type="mixed", size=len(items), Metadata=items)]))
         if m := re.fullmatch(r"/library/metadata/(\d+)", p):
