@@ -272,6 +272,7 @@ FocusScope {
             }
             Tick {   // the copy is on the Freebox (model.act: picker rows have no such role)
                 color: "#1F6FD6"
+                icon: "../images/download.png"
                 visible: model.act === "download" && page.dlState === "ready"
                 anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
             }

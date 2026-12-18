@@ -54,6 +54,7 @@ Rectangle {
     Tick {   // on the Freebox disk
         visible: root.downloaded
         color: "#1F6FD6"
+        icon: "../images/download.png"
         anchors { top: parent.top; right: root.watched ? seen.left : parent.right; margins: 6 }
     }
 
