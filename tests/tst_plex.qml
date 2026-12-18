@@ -265,6 +265,34 @@ TestCase {
         });
     }
 
+    function test_07b_converted_details() {
+        // maxOffsetAvailable (absolute s) first, else progress (% of the duration from the start offset); complete = the end.
+        compare(Plex.convertedMs({ maxOffsetAvailable: 39.5, progress: 5 }, 0, 734000), 39500);
+        compare(Plex.convertedMs({ maxOffsetAvailable: 0, progress: 5 }, 367000, 734000), 403700);
+        compare(Plex.convertedMs({ progress: 99 }, 367000, 734000), 734000, "never past the end");
+        compare(Plex.convertedMs({ complete: true, progress: 1 }, 0, 734000), 734000);
+
+        // Decision streams carry the output codec and the id of the source stream.
+        var src = { Media: [{ Part: [{ Stream: [{ id: 1, streamType: 1, codec: "hevc" }, { id: 2, streamType: 2, codec: "truehd" }] }] }] };
+        var st = [{ id: "1", streamType: 1, codec: "h264", height: 1080, decision: "transcode" },
+                  { id: "2", streamType: 2, codec: "aac", decision: "transcode" }];
+        var c = { Metadata: [{ Media: [{ Part: [{ Stream: st }] }] }] };
+        compare(Plex.decisionText(src, c), "Vidéo HEVC → H.264 1080p · Audio TrueHD → AAC");
+        st[0] = { id: "1", streamType: 1, codec: "h264", decision: "copy" };
+        st[1] = { id: "2", streamType: 2, codec: "ac3", decision: "copy" };
+        compare(Plex.decisionText(src, c), "Vidéo H.264 copiée · Audio AC3 copié");
+        compare(Plex.decisionText(src, {}), "");
+
+        // Through the server: the player gets the decision text, then reads how far the session is converted.
+        var hevc = meta("1002"), h = Plex.playback(hevc, { offsetMs: 60000 }), box = { n: 0 };
+        h.decided = function () { box.n++; };
+        tryVerify(function () { return box.n === 1; }, 5000, "decided() once the decision answers");
+        compare(h.details, "", "the fake decision has no Metadata");
+        var dur = +hevc.duration;
+        compare(ok(function (cb) { Plex.transcodeConverted(h.session, 60000, dur, cb); }), 60000 + dur / 4);
+        fails(function (cb) { Plex.transcodeConverted("no-such-session", 0, dur, cb); });
+    }
+
     function test_08_streams_burn_timeline() {
         http("POST", base + "/_log/clear");
         var m = meta("1003"), part = m.Media[0].Part[0], s = part.Stream;

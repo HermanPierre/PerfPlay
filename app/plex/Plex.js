@@ -493,9 +493,12 @@ function playback(item, opts) {
     var q = qs(params);
 
     // Decision first (reserves bandwidth for direct play); its text is logged because the Generic profile is unverified.
+    // res.details = decisionText() for the player OSD, then res.decided() if the player set it meanwhile.
     request("GET", server.uri + "/video/:/transcode/universal/decision?" + q, server.token, BROWSE_MS, function (err, body) {
         var c = (body && body.MediaContainer) || {};
-        console.log("Plex decision:", err || (c.generalDecisionCode + " " + c.generalDecisionText));
+        res.details = decisionText(item, c);
+        console.log("Plex decision:", err || (c.generalDecisionCode + " " + c.generalDecisionText), res.details);
+        if (res.decided) res.decided();
     }, "Generic");
 
     if (isDirect) {
@@ -507,6 +510,42 @@ function playback(item, opts) {
         res.url = server.uri + "/video/:/transcode/universal/start." + (protocol === "hls" ? "m3u8" : "mkv") + "?" + q;
     }
     return res;
+}
+
+var CODEC_NAMES = { h264: "H.264", mpeg2video: "MPEG-2", mpeg4: "MPEG-4", dca: "DTS", truehd: "TrueHD", eac3: "E-AC3" };
+function codecName(c) {
+    c = String(c || "").toLowerCase();
+    return CODEC_NAMES[c] || c.toUpperCase();
+}
+
+// What Plex does with the video and audio, from the decision answer c (its streams carry the output codec, height and
+// decision copy|transcode, with the source stream ids): "Vidéo HEVC → H.264 1080p · Audio AC3 copié". "" if unknown.
+function decisionText(item, c) {
+    var part = ((((((c && c.Metadata) || [])[0] || {}).Media || [])[0] || {}).Part || [])[0], out = [];
+    [[1, "Vidéo", "copiée"], [2, "Audio", "copié"]].forEach(function (t) {
+        var s = streamsOf(part, t[0])[0];
+        if (!s || !s.codec) return;
+        var src = streamsOf(firstPart(item), t[0]).filter(function (x) { return x.id == s.id; })[0] || {};
+        out.push(t[1] + " " + (s.decision !== "transcode" ? codecName(s.codec) + " " + t[2]
+            : (src.codec ? codecName(src.codec) + " → " : "") + codecName(s.codec) + (t[0] === 1 && s.height ? " " + s.height + "p" : "")));
+    });
+    return out.join(" · ");
+}
+
+// Absolute ms Plex has converted (Tautulli's formula): maxOffsetAvailable is absolute seconds; progress is a percentage
+// of the duration counted from the session's start offset (the fallback: maxOffsetAvailable can be 0 on http sessions).
+function convertedMs(ts, offsetMs, durationMs) {
+    if (ts.complete == 1) return durationMs;
+    return Math.min(durationMs, +ts.maxOffsetAvailable > 0 ? ts.maxOffsetAvailable * 1000
+                                : offsetMs + (+ts.progress || 0) * durationMs / 100);
+}
+
+// cb(err, ms): convertedMs() of a running transcode. Short timeout: the player polls it every 3 s while the OSD shows.
+function transcodeConverted(session, offsetMs, durationMs, cb) {
+    pms("GET", "/transcode/sessions/" + encodeURIComponent(session), null, mc(cb, function (c) {
+        var ts = (c.TranscodeSession || [])[0];
+        return ts ? convertedMs(ts, offsetMs, durationMs) : undefined;
+    }), 2500);
 }
 
 // Selected subtitle Stream when it is text the app can draw (Subs.js), else null (none, or an image format).
