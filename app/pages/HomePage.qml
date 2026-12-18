@@ -118,7 +118,14 @@ FocusScope {
             Plex.sections(function (err, secs) {
                 if (!self.alive)
                     return;
-                secs = err ? [] : secs || [];
+                // Server down (not a refusal: the disk is shared, a restricted profile must not reach the others' copies
+                // while Plex answers): retry, or the Freebox copies, which play without Plex (DownloadsPage offline).
+                if (err && /injoignable|ne répond pas|joindre le serveur|code 5\d\d/.test(err) && DiskRef.get() && DiskRef.get().available)
+                    return fill(rid, null, [{ type: "retry", title: "Serveur Plex injoignable", sub: "OK = réessayer" },
+                                            { type: "offline", title: "Voir les fichiers téléchargés", sub: "sur la Freebox" }]);
+                if (err)
+                    return fill(rid, err, []);   // no favorites lookup: nothing to show, and no extra wait on plex.tv
+                secs = secs || [];
                 // Favorite libraries only when there are some (Plex behaviour); the others stay reachable
                 // through "Toutes les bibliothèques", never on Home.
                 Plex.favoriteLibraries(function (e2, favs) {
@@ -156,6 +163,10 @@ FocusScope {
             stack.push("pages/LibrariesPage.qml");
         else if (m.type === "downloads")
             stack.push("pages/DownloadsPage.qml");
+        else if (m.type === "offline")
+            stack.push("pages/DownloadsPage.qml", { offline: true });
+        else if (m.type === "retry")
+            reconnect();
         else if (m.type === "section")
             stack.push("pages/LibraryPage.qml", { sectionKey: m.ratingKey, title: m.title, kind: m.kind });
         else if (m.type === "movie" || m.type === "episode")

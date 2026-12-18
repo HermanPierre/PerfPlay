@@ -1,6 +1,7 @@
 import QtQuick 2.7
 import "../components"
 import "../plex/Plex.js" as Plex
+import "../plex/DiskRef.js" as DiskRef
 
 // "Qui regarde ?": Plex Home profile choice, with the profile PIN when it is protected.
 FocusScope {
@@ -15,11 +16,17 @@ FocusScope {
     property string pin: ""
     property string message: "Chargement des profils…"
     property bool failed: false    // plex.tv error: OK retries, green logs out (a revoked token must not trap the app)
+    // plex.tv or the network down (not a refusal): the Freebox copies play without Plex. Only then: the disk is shared
+    // by the household and a restricted profile must not reach the others' copies while Plex answers.
+    property bool offline: false
+    property int failSel: 0        // offline buttons: 0 Réessayer, 1 the Freebox copies
 
     Component.onDestruction: alive = false
 
     function load() {
         failed = false;
+        offline = false;
+        failSel = 0;
         message = "Chargement des profils…";
         Plex.homeUsers(function (err, res) {
             if (!page || !page.alive)
@@ -29,6 +36,7 @@ FocusScope {
             // plex.tv failed: never reopen the last (maybe PIN-protected) profile, or a token with no server, on our own.
             if (err && (st.profile || !st.server)) {
                 failed = true;
+                offline = /injoignable|ne répond pas|joindre le serveur|code 5\d\d/.test(err) && !!DiskRef.get() && DiskRef.get().available;
                 return message = "Impossible de charger les profils.\n" + err;
             }
             message = "";
@@ -141,8 +149,31 @@ FocusScope {
                 font.pixelSize: 24
             }
         }
-        Keys.onReturnPressed: if (failed) page.load(); else if (currentIndex >= 0) page.choose(users[currentIndex])
+        Keys.onReturnPressed: if (offline && failSel) stack.push("pages/DownloadsPage.qml", { offline: true });
+                              else if (failed) page.load(); else if (currentIndex >= 0) page.choose(users[currentIndex])
+        Keys.onUpPressed: failSel = 0
+        Keys.onDownPressed: if (offline) failSel = 1
         Keys.onMenuPressed: if (failed) { Plex.logout(); stack.clear("pages/LoginPage.qml"); }
+    }
+
+    // Plex unreachable: retry, or the copies on the Freebox disk (DownloadsPage offline: bare files, no Plex request).
+    Column {
+        visible: page.offline
+        anchors.centerIn: parent
+        spacing: 16
+        Repeater {
+            model: ["Réessayer", "Voir les fichiers téléchargés sur la Freebox"]
+            Rectangle {
+                width: 720; height: 72; radius: 6
+                color: index === page.failSel ? "#E5A00D" : "#26262C"
+                Text {
+                    anchors.centerIn: parent
+                    text: modelData
+                    color: index === page.failSel ? "black" : "white"
+                    font.pixelSize: 30
+                }
+            }
+        }
     }
 
     // 4-digit profile PIN, typed with the remote's number keys.
@@ -203,7 +234,8 @@ FocusScope {
     KeyHint {
         visible: message === "" || failed
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 80 }
-        keys: failed ? [{ key: "ok", text: "réessayer" }, { key: "green", text: "changer de compte" }]
+        keys: offline ? [{ key: "green", text: "changer de compte" }]
+              : failed ? [{ key: "ok", text: "réessayer" }, { key: "green", text: "changer de compte" }]
               : chosen ? [{ key: "digits", text: "taper le code" }, { key: "back", text: "autre profil" }]
                        : [{ key: "ok", text: "choisir" }]
     }
