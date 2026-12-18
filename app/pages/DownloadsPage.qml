@@ -139,9 +139,9 @@ FocusScope {
             id: row
             property bool hot: ListView.isCurrentItem && list.activeFocus
             // "Show - S01E02 - Title" (title() in Disk.qml): the show on top, the episode under it
-            property var ep: name.match(/^(.*) - (S\d+E\d+) - (.*)$/)
-            property string conv: DiskRef.get() ? DiskRef.get().convMark : ""
-            property string bare: conv && name.slice(-conv.length) === conv ? name.slice(0, -conv.length) : name
+            property var cv: DiskRef.get() ? DiskRef.get().convInfo(name) : null   // converted copy: its audio language
+            property string bare: cv ? name.slice(0, cv.at) : name
+            property var ep: bare.match(/^(.*) - (S\d+E\d+) - (.*)$/)
             width: list.width; height: 112; radius: 6
             color: hot ? "#E5A00D" : "transparent"
             Rectangle {   // episode still or film poster; the server only sends it if this profile may see the title
@@ -172,7 +172,7 @@ FocusScope {
                 Text {
                     visible: !!row.ep
                     width: parent.width
-                    text: row.ep ? row.ep[2] + "  ·  " + row.ep[3].replace(row.conv, "") : ""
+                    text: row.ep ? row.ep[2] + "  ·  " + row.ep[3] : ""
                     font.pixelSize: 22; elide: Text.ElideRight
                     textFormat: Text.PlainText
                     color: row.hot ? "#101014" : "#d0d0d8"
@@ -180,7 +180,7 @@ FocusScope {
                 Text {
                     width: parent.width
                     text: (info === "" ? "Prêt" : info) + (bytes > 0 ? "  ·  " + DiskRef.get().sizeText(bytes) : "")
-                          + (row.conv && name.indexOf(row.conv) >= 0 ? "  ·  version Freebox" : "")
+                          + (row.cv && row.cv.lang ? "  ·  Audio : " + row.cv.lang : "")
                     font.pixelSize: 20; elide: Text.ElideRight
                     color: row.hot ? "#101014" : info === "" ? "#2BA84A" : "#b4b4bc"
                 }

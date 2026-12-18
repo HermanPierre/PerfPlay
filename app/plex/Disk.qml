@@ -17,7 +17,6 @@ QtObject {
     property var sizes: ({})        // bytes of ready copies by path: a finished copy never changes size
     property var adding: ({})       // tags whose converted file is being handed to the Freebox (step())
     readonly property bool available: typeof Shell !== "undefined"
-    readonly property string convMark: " (version Freebox)"   // folder of a copy Plex converted for the box
 
     function fail(cb) {
         return function (e) { cb(String((e && (e.message || e.value)) || e || "erreur Freebox")); };
@@ -118,13 +117,14 @@ QtObject {
         var part = (((item.Media || [])[0] || {}).Part || [])[0], srv = Plex.state().server;
         if (!part || !part.key || !srv) return cb("Fichier introuvable");
         var tag = Plex.downloadTag(item.ratingKey), path = "", conv = !!tag && !Plex.boxCanPlay(item, true);
+        var a = conv ? Plex.selectedStream(part, 2) : null;   // the one audio track Plex keeps in the converted copy
         ensure(function (err) {
             if (err) return cb(err);
             // The Plex queue first, so a server without it leaves no empty folder behind.
             (conv ? Plex.convert : function (it, next) { next(null, null); })(item, function (e, c) {
                 if (e) return cb(e);
                 // " [tag]" links the folder back to its Plex item (player menus, local file preferred from the library).
-                folder(root, title(item) + (c ? convMark : "") + (tag ? " [" + tag + "]" : "")).then(function (dir) {
+                folder(root, title(item) + (c ? convMark(a && (a.language || a.displayTitle)) : "") + (tag ? " [" + tag + "]" : "")).then(function (dir) {
                     path = dir;
                     if (c) return null;   // step() adds the task once Plex has converted the file
                     // shortcut: the server token sits in the task until list() deletes it once done (a failed task: until its row is deleted); use a /security/token delegation token once checked on a real PMS.
@@ -181,8 +181,17 @@ QtObject {
         });
     }
 
-    // The offline copy of rk is the one Plex converted for the box (H.264, one audio track).
-    function convertedCopy(rk) { return bare(Plex.downloadPath(rk)).indexOf(convMark + " [") >= 0; }
+    // " (version Freebox, Français)" after the title: a copy Plex converted for the box (H.264), with the one audio
+    // language it kept. convInfo(folder name, with or without " [tag]") -> {lang, at: index of the mark} or null.
+    function convMark(lang) {
+        lang = String(lang || "").replace(/[\/\\:*?"<>|()\[\],]/g, " ").replace(/\s+/g, " ").trim();
+        return " (version Freebox" + (lang ? ", " + lang : "") + ")";
+    }
+    function convInfo(name) {
+        var m = String(name).match(/ \(version Freebox(?:, ([^)]*))?\)(?: \[[^\]]*\])?$/);
+        return m ? { lang: m[1] || "", at: m.index } : null;
+    }
+    function convertedCopy(rk) { return !!convInfo(bare(Plex.downloadPath(rk))); }
 
     // cb(err, [{name, path, info, bytes, taskId, tag, ratingKey}]): info "" = ready, else progress or error text; taskId -1
     // when no download runs; ratingKey "" unless the copy comes from the current server. Deletes finished tasks (the files

@@ -16,7 +16,7 @@ function load(file, names, ctx) {
     return ctx;
 }
 
-var disk = load("app/plex/Disk.qml", ["title", "pad", "parse", "bare", "space"], vm.createContext({
+var disk = load("app/plex/Disk.qml", ["title", "pad", "parse", "bare", "space", "convMark", "convInfo"], vm.createContext({
     Qt: { atob: function (s) { return Buffer.from(s, "base64").toString("utf8"); } },
     ensure: function (cb) { cb(null); }, fail: function (cb) { return cb; }
 }));
@@ -67,4 +67,15 @@ assert.strictEqual(resolve("Enfants", tagged, "ok"), "plex");
 assert.strictEqual(resolve("", tagged, "refused"), "local", "no Plex Home: bare file when the server fails");
 assert.strictEqual(resolve("", untagged), "local");
 
+// A converted copy's folder keeps its audio language; copies from before the language still count as converted.
+var folderName = "Mr. Robot - S01E01 - eps1.0" + disk.convMark("Français (AC3 5.1)") + " [abcd1234-8440]";
+assert.strictEqual(folderName, "Mr. Robot - S01E01 - eps1.0 (version Freebox, Français AC3 5.1) [abcd1234-8440]");
+assert.strictEqual(JSON.stringify(disk.convInfo(folderName)), '{"lang":"Français AC3 5.1","at":27}');   // vm objects: compare as JSON
+var shown = disk.parse(folderName);
+assert.strictEqual(shown.tag, "abcd1234-8440");
+assert.strictEqual(disk.convInfo(shown.name).lang, "Français AC3 5.1");
+assert.strictEqual(shown.name.slice(0, disk.convInfo(shown.name).at), "Mr. Robot - S01E01 - eps1.0");
+assert.strictEqual(JSON.stringify(disk.convInfo("Film (version Freebox) [abcd1234-1]")), '{"lang":"","at":4}');
+assert.strictEqual(disk.convMark(""), " (version Freebox)");
+assert.strictEqual(disk.convInfo("Film (2010) [abcd1234-1]"), null);
 console.log("test_disk_fix: OK");
