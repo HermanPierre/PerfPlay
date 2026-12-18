@@ -49,6 +49,8 @@ FocusScope {
     property int upState: 0         // next-episode card: 0 armed, 1 resolving or shown, 2 cancelled/done
     property var upNext: null       // episode on the card
     property int upCount: 5
+    property real convertedMs: 0    // transcode: absolute ms Plex has converted, polled only while the OSD shows
+    property string details: ""     // transcode: Plex's decision (Plex.decisionText), "" until it answers
     property var cues: []           // app-drawn text subtitle of the selected track, [] = none (or the server burns it)
     property bool drawSubs: false   // the app draws the selected text subtitle (cues loaded or loading): no burn-in
     readonly property bool canEpisodes: !!item && item.type === "episode" && !!item.parentRatingKey
@@ -593,6 +595,13 @@ FocusScope {
     }
     onMenuTabChanged: buildMenu()
     onCuesChanged: showSub()
+    onPChanged: {   // new session: drop the old one's converted part; its decision text comes when Plex answers
+        var self = page, s = p;
+        convertedMs = 0;
+        details = "";
+        if (s)
+            s.decided = function () { if (self.alive && self.p === s) self.details = s.details; };
+    }
     Component.onCompleted: {
         showOsd();
         var self = page;   // entry points that skip DetailPage (item menu "Reprendre") get the show's languages too
@@ -762,6 +771,19 @@ FocusScope {
         id: osdTimer
         interval: 4000
     }
+    Timer {   // converted part of a transcode: one small LAN request every 3 s, only while the timeline shows
+        interval: 3000
+        repeat: true
+        triggeredOnStart: true
+        running: osd.visible && page.transcode
+        onTriggered: {
+            var self = page, s = page.p;
+            Plex.transcodeConverted(s.session, s.offsetMs, page.durationMs, function (err, ms) {
+                if (!err && self.alive && self.p === s)
+                    self.convertedMs = ms;
+            });
+        }
+    }
     Timer {   // next-episode countdown
         interval: 1000
         repeat: true
@@ -794,7 +816,7 @@ FocusScope {
         visible: (osdTimer.running || page.epOpen) && !page.failed
 
         Text {
-            anchors { left: parent.left; right: modeText.left; top: parent.top; margins: 40; topMargin: 24 }
+            anchors { left: parent.left; right: mode.left; top: parent.top; margins: 40; topMargin: 24 }
             color: "white"
             font.pixelSize: 30
             font.bold: true
@@ -802,12 +824,24 @@ FocusScope {
             textFormat: Text.PlainText   // titles come from the server or file names: no rich text (<img> fetches URLs)
             text: !page.item ? "" : (page.item.grandparentTitle ? page.item.grandparentTitle + " · " : "") + (page.item.title || "")
         }
-        Text {
-            id: modeText
-            anchors { right: parent.right; top: parent.top; margins: 40; topMargin: 28 }
-            color: "#E5A00D"
-            font.pixelSize: 24
-            text: !page.p ? "" : page.local ? "Fichier local" : !page.transcode ? "Direct" : "Transcodage"
+        Column {
+            id: mode
+            anchors { right: parent.right; top: parent.top; margins: 40; topMargin: 26 }
+            Text {
+                anchors.right: parent.right
+                color: "#E5A00D"
+                font.pixelSize: 24
+                text: !page.p ? "" : page.local ? "Fichier local" : !page.transcode ? "Direct" : "Transcodage"
+            }
+            Text {   // transcode: the quality chosen in the menu, then what Plex does with the video and audio
+                visible: page.transcode
+                anchors.right: parent.right
+                color: "#B0B0B8"
+                font.pixelSize: 16
+                textFormat: Text.PlainText
+                text: (page.qualities.filter(function (q) { return q.id === page.maxKbps; })[0] || page.qualities[0]).label
+                    + (page.details ? " · " + page.details : "")
+            }
         }
         Rectangle {
             id: bar
@@ -815,6 +849,13 @@ FocusScope {
             height: 8
             radius: 4
             color: "#555555"
+            Rectangle {   // loaded: converted ahead by Plex (transcode), the whole file (Freebox copy); unknown for Plex direct play
+                height: parent.height
+                radius: 4
+                color: "#A8A8B0"
+                width: page.local ? parent.width
+                    : page.durationMs > 0 ? parent.width * Math.min(1, page.convertedMs / page.durationMs) : 0
+            }
             Rectangle {
                 height: parent.height
                 radius: 4

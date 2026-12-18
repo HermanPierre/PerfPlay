@@ -612,6 +612,14 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         it["viewOffset"] = t
             return self.send(200, mc(size=0))
+        # A session opened by a decision, 25 % converted from its start offset (maxOffsetAvailable 0, as seen on http).
+        if m := re.fullmatch(r"/transcode/sessions/([^/]+)", p):
+            with LOCK:
+                known = m[1] in DECIDED
+            if not known:
+                return self.send(404, {"error": "Not Found"})
+            return self.send(200, mc(size=1, TranscodeSession=[dict(key=m[1], progress=25.0, maxOffsetAvailable=0.0,
+                                                                     complete=False, throttled=True)]))
         # Transcodes ignore `offset` (the rendition always starts at 0); it stays visible in /_log.
         if p == "/video/:/transcode/universal/start.m3u8":
             body = ("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1280x720\n"
