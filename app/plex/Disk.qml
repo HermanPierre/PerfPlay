@@ -402,7 +402,7 @@ QtObject {
              : state === "error" ? "Échec du téléchargement : voir Téléchargements"
              : state.indexOf("conversion") === 0 ? "Conversion par Plex : " + state.slice(11)
              : state.indexOf("converti ") === 0 ? "Téléchargement du fichier converti : " + state.slice(9)
-             : state ? "Téléchargement en cours : " + state
+             : state ? "Téléchargement : " + state
              : "Télécharger sur la Freebox" + (bytes ? "  ·  " + sizeText(bytes) : "");
     }
 
