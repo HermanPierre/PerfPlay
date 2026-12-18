@@ -1,6 +1,6 @@
 import QtQuick 2.7
 
-// Green tick: "vu" on posters, "téléchargé sur la Freebox" on the download button.
+// Tick badge: green = "vu"; callers set color: "#1F6FD6" (blue) for "copie sur la Freebox".
 Rectangle {
     width: 26
     height: 26

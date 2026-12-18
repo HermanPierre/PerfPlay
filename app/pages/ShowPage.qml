@@ -97,7 +97,8 @@ FocusScope {
             var row = {
                 num: e.index != null ? e.index + ". " : "",
                 name: e.title || "",
-                info: (d ? Math.round(d / 60000) + " min" : "") + (e.viewCount > 0 && !off ? "   Vu" : ""),
+                info: (d ? Math.round(d / 60000) + " min" : "") + (e.viewCount > 0 && !off ? "   Vu" : "")
+                      + (Plex.downloadPath(e.ratingKey) ? "   Sur la Freebox" : ""),
                 progress: d && off ? Math.min(off / d, 1) : 0
             };
             if (i < episodeModel.count) episodeModel.set(i, row);

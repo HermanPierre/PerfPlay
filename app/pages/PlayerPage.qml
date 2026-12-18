@@ -42,10 +42,13 @@ FocusScope {
     property real lastKey: 0
     property int lastKeyCode: 0
     property bool epOpen: false     // episode strip (Down from the OSD)
-    property int epRow: 1           // strip row with focus: 0 buttons, 1 tiles
+    property int epRow: 1           // strip row with focus: 0 buttons, 2 seasons, 1 tiles (top to bottom: 0, 2, 1)
     property int epBtn: 0
     property var episodes: []       // Plex.children(season), cached for the season
     property string epSeason: ""    // season of episodes, "" = not loaded (or failed: next open retries)
+    property var seasons: []        // Plex.children(show): the strip's season row, loaded once per show
+    property string seasonsOf: ""   // show of seasons
+    property int seasonIdx: -1      // season shown in the tiles
     property string epWant: ""      // episode being switched to: the last OK wins
     property int upState: 0         // next-episode card: 0 armed, 1 resolving or shown, 2 cancelled/done
     property var upNext: null       // episode on the card
@@ -516,6 +519,36 @@ FocusScope {
             loadEpisodes();
         else
             focusNext();
+        loadSeasons();
+    }
+
+    function loadSeasons() {
+        var self = page, show = String(item.grandparentRatingKey || "");
+        if (!show || seasonsOf === show)
+            return syncSeason();
+        seasonsOf = show;
+        seasons = [];
+        Plex.children(show, function (err, list) {
+            if (!self.alive || self.seasonsOf !== show)
+                return;
+            if (err) {
+                console.log("seasons:", err);
+                self.seasonsOf = "";   // next open retries
+                return;
+            }
+            self.seasons = list;
+            self.syncSeason();
+        });
+    }
+
+    // The season chip of the tiles' season.
+    function syncSeason() {
+        seasonIdx = -1;
+        for (var i = 0; i < seasons.length; ++i)
+            if (String(seasons[i].ratingKey) === epSeason)
+                seasonIdx = i;
+        if (seasonIdx >= 0)
+            seasonList.positionViewAtIndex(seasonIdx, ListView.Contain);
     }
 
     function closeEpisodes() {
@@ -524,10 +557,11 @@ FocusScope {
     }
 
     // done() runs after success and failure alike (episodes stays empty on failure).
-    function loadEpisodes(done) {
-        var self = page, season = String(item.parentRatingKey);
+    function loadEpisodes(done, key) {   // key: another season of the show, default the playing episode's
+        var self = page, season = String(key || item.parentRatingKey);
         epSeason = season;
         episodes = [];
+        syncSeason();
         Plex.children(season, function (err, list) {
             if (!self.alive || self.epSeason !== season)
                 return;
@@ -551,20 +585,32 @@ FocusScope {
 
     // Strip keys; false = not a strip key (play/pause, green key... keep their usual action).
     function epKey(k) {
-        if (k === Qt.Key_Back || k === Qt.Key_Escape || k === Qt.Key_Backspace
-                || (k === Qt.Key_Up && (epRow === 0 || !epButtons.length)))
+        var rows = [], i;   // the rows shown, top to bottom
+        if (epButtons.length) rows.push(0);
+        if (seasons.length > 1) rows.push(2);
+        if (episodes.length) rows.push(1);
+        i = rows.indexOf(epRow);
+        if (k === Qt.Key_Back || k === Qt.Key_Escape || k === Qt.Key_Backspace || (k === Qt.Key_Up && i <= 0))
             closeEpisodes();
         else if (k === Qt.Key_Up) {
-            epRow = 0;
-            epBtn = epButtons.length - 1;   // "Épisode suivant" when there is one
+            epRow = rows[i - 1];
+            if (epRow === 0)
+                epBtn = epButtons.length - 1;   // "Épisode suivant" when there is one
         } else if (k === Qt.Key_Down) {
+            if (i < rows.length - 1)
+                epRow = rows[i + 1];   // i = -1 (its row is gone): the top row
+        } else if ((k === Qt.Key_Return || k === Qt.Key_Enter) && epRow === 2) {
             if (episodes.length)
                 epRow = 1;
         } else if (k === Qt.Key_Left || k === Qt.Key_Right) {
             var d = k === Qt.Key_Right ? 1 : -1;
             if (epRow === 0)
                 epBtn = Math.max(0, Math.min(epButtons.length - 1, epBtn + d));
-            else if (d > 0)
+            else if (epRow === 2) {
+                var s = seasons[seasonIdx + d];
+                if (s)
+                    loadEpisodes(null, s.ratingKey);
+            } else if (d > 0)
                 epList.incrementCurrentIndex();
             else
                 epList.decrementCurrentIndex();
@@ -986,7 +1032,7 @@ FocusScope {
         id: strip
         visible: page.epOpen
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        height: 296
+        height: 296 + seasonList.height + seasonList.anchors.topMargin
         color: "#1A1A20"
         Item {
             id: epBtns
@@ -1017,9 +1063,36 @@ FocusScope {
             anchors { horizontalCenter: parent.horizontalCenter; verticalCenter: epBtns.verticalCenter }
             keys: [{ key: "ok", text: "lire" }, { key: "back", text: "fermer" }]
         }
+        ListView {   // seasons: Left/Right shows another season's episodes in the tiles below
+            id: seasonList
+            visible: page.seasons.length > 1
+            anchors { left: parent.left; right: parent.right; top: epBtns.bottom; leftMargin: 40; rightMargin: 40; topMargin: visible ? 16 : 0 }
+            height: visible ? 40 : 0
+            orientation: ListView.Horizontal
+            spacing: 12
+            clip: true
+            interactive: false
+            model: page.seasons
+            delegate: Rectangle {
+                readonly property bool shown: index === page.seasonIdx
+                readonly property bool sel: shown && page.epRow === 2
+                width: seasonText.width + 32
+                height: 40
+                radius: 6
+                color: sel ? "#E5A00D" : shown ? "#4A4A54" : "#2E2E36"
+                Text {
+                    id: seasonText
+                    anchors.centerIn: parent
+                    text: modelData.title || ("Saison " + modelData.index)
+                    textFormat: Text.PlainText
+                    font.pixelSize: 20
+                    color: parent.sel ? "black" : parent.shown ? "white" : "#b4b4bc"
+                }
+            }
+        }
         ListView {
             id: epList
-            anchors { left: parent.left; right: parent.right; top: epBtns.bottom; leftMargin: 40; rightMargin: 40; topMargin: 20 }
+            anchors { left: parent.left; right: parent.right; top: seasonList.bottom; leftMargin: 40; rightMargin: 40; topMargin: 20 }
             height: 126 + 64   // tile + 2-line title below it
             orientation: ListView.Horizontal
             spacing: 20
@@ -1037,6 +1110,7 @@ FocusScope {
                 title: ""   // Poster's own title is one elided line: 2 lines drawn below instead
                 progress: +modelData.viewOffset && +modelData.duration ? modelData.viewOffset / modelData.duration : 0
                 watched: +modelData.viewCount > 0 && !(+modelData.viewOffset > 0)
+                downloaded: !!Plex.downloadPath(modelData.ratingKey)
                 Rectangle {   // current episode
                     visible: modelData.ratingKey == page.item.ratingKey
                     x: 6

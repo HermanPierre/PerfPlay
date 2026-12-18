@@ -154,6 +154,7 @@ FocusScope {
             thumb: String(modelData.type === "episode" && modelData.grandparentThumb ? modelData.grandparentThumb : modelData.thumb || "")
             watched: modelData.type === "show" || modelData.type === "season"
                 ? +modelData.leafCount > 0 && +modelData.viewedLeafCount >= +modelData.leafCount : +modelData.viewCount > 0 && !(+modelData.viewOffset > 0)
+            downloaded: (modelData.type === "movie" || modelData.type === "episode") && !!Plex.downloadPath(modelData.ratingKey)
         }
     }
 

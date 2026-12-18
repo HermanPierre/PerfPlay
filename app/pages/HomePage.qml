@@ -51,7 +51,8 @@ FocusScope {
             progress: m.viewOffset && m.duration ? m.viewOffset / m.duration : 0,
             sub: m.sub || "",
             search: m.type === "search",
-            watched: m.type === "show" ? m.leafCount > 0 && m.viewedLeafCount >= m.leafCount : m.viewCount > 0 && !(m.viewOffset > 0)   // in progress: the bar, not the tick
+            watched: m.type === "show" ? m.leafCount > 0 && m.viewedLeafCount >= m.leafCount : m.viewCount > 0 && !(m.viewOffset > 0),   // in progress: the bar, not the tick
+            downloaded: (m.type === "movie" || m.type === "episode") && !!Plex.downloadPath(m.ratingKey)
         };
     }
 
@@ -260,6 +261,7 @@ FocusScope {
             thumb: model.thumb
             progress: model.progress
             watched: model.watched
+            downloaded: model.downloaded
             Component.onCompleted: if (!page.ready && thumb) ++page.imgWait
             onImageDone: if (!page.ready) --page.imgWait
         }

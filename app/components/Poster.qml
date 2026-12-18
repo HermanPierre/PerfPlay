@@ -10,6 +10,7 @@ Rectangle {
     property string title
     property real progress: 0   // 0..1, 0 = no bar
     property bool watched: false
+    property bool downloaded: false   // a copy is on the Freebox: blue tick, left of the green one
     signal imageDone()
 
     width: 150
@@ -46,8 +47,14 @@ Rectangle {
     }
 
     Tick {   // watched badge
+        id: seen
         visible: root.watched
         anchors { top: parent.top; right: parent.right; margins: 6 }
+    }
+    Tick {   // on the Freebox disk
+        visible: root.downloaded
+        color: "#1F6FD6"
+        anchors { top: parent.top; right: root.watched ? seen.left : parent.right; margins: 6 }
     }
 
     // Drawn over the image (a parent's own border is hidden by its children); fixed image size = no re-layout on focus.
