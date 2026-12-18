@@ -12,6 +12,10 @@ FocusScope {
     property var stack
     property bool videoPage: true
     property var item
+    // One Plex playback session per title: quality changes and seeks restart the stream under the same id, so the server
+    // (and Tautulli) sees one stream, not one per restart.
+    property string playId: ""
+    onItemChanged: playId = Plex.uuid()
     property real offsetMs: 0
 
     property bool alive: true
@@ -96,8 +100,8 @@ FocusScope {
             Plex.stopTranscode(p.session);
         // HLS fails on the real box (measured), so transcodes start with progressive http
         var subs = drawSubs;   // the app draws them: no burn, direct play stays possible
-        var r = local ? { url: localUrls[localAt], protocol: "direct", offsetMs: ms, session: Plex.uuid() }
-            : Plex.playback(item, { offsetMs: ms, maxVideoBitrate: maxKbps, clientSubs: subs,
+        var r = local ? { url: localUrls[localAt], protocol: "direct", offsetMs: ms, session: Plex.uuid(), id: playId }
+            : Plex.playback(item, { offsetMs: ms, maxVideoBitrate: maxKbps, clientSubs: subs, id: playId,
                 protocol: protocol || (!maxKbps && Plex.canDirectPlay(item, false, subs) ? "direct" : "http") });
         if (local) console.log("Player: local candidate", localAt);
         p = r && r.url ? r : null;
@@ -116,9 +120,9 @@ FocusScope {
     // subtitle is drawn by the app), else Plex; also Plex when the disk has not answered within 3 s.
     // The subtitle cues load meanwhile (loadCues), so nothing waits for the server to extract them.
     function begin(ms) {
-        var self = page, it = item, d = DiskRef.get();
+        var self = page, it = item, d = DiskRef.get(), conv = !!d && d.convertedCopy(it.ratingKey);
         loadCues();
-        if (local || maxKbps || !d || !Plex.downloadPath(it.ratingKey) || !Plex.canDirectPlay(it, true, drawSubs)) {
+        if (local || maxKbps || !d || !Plex.downloadPath(it.ratingKey) || !Plex.canDirectPlay(it, true, drawSubs, conv)) {
             if (!local && d && Plex.downloadPath(it.ratingKey)) {   // box log: which direct-play rule kept the copy out
                 var pt = Plex.firstPart(it) || {}, v = Plex.streamsOf(pt, 1)[0] || {}, a = Plex.selectedStream(pt, 2) || {};
                 console.log("Player: Freebox copy not used: quality", maxKbps, "|", (Plex.firstMedia(it) || {}).container || pt.container,
@@ -131,7 +135,7 @@ FocusScope {
             localWait.cb = null;
             localWait.stop();
             if (!self.alive || self.item !== it || self.p) return;
-            self.localUrls = Plex.canDirectPlay(it, true, self.drawSubs) ? u : [];   // the subtitle may have failed meanwhile
+            self.localUrls = Plex.canDirectPlay(it, true, self.drawSubs, conv) ? u : [];   // the subtitle may have failed meanwhile
             self.localAt = 0;
             self.start(ms);
         };
@@ -180,7 +184,7 @@ FocusScope {
         if (!p)
             return;
         resumeMs = posMs;
-        Plex.timeline(item, "stopped", Math.round(resumeMs), p.session);   // no-op for a bare file
+        Plex.timeline(item, "stopped", Math.round(resumeMs), p.id);   // no-op for a bare file
         if (transcode)
             Plex.stopTranscode(p.session);
         p = null;
@@ -337,7 +341,7 @@ FocusScope {
 
     function report() {
         if (alive && p && plexState)
-            Plex.timeline(item, plexState, Math.round(posMs), p.session);
+            Plex.timeline(item, plexState, Math.round(posMs), p.id);
     }
 
     function applySeek() {
@@ -1021,9 +1025,13 @@ FocusScope {
                 width: menuList.width
                 height: 56
                 color: row.ListView.isCurrentItem ? "#E5A00D" : "#1A1A20"
+                Tick {   // the track or quality in use
+                    visible: modelData.current === true
+                    anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
+                }
                 Text {
                     x: 16
-                    width: parent.width - 32
+                    width: parent.width - (modelData.current === true ? 72 : 32)
                     anchors.verticalCenter: parent.verticalCenter
                     elide: Text.ElideRight
                     textFormat: Text.PlainText   // track names come from the file's tags

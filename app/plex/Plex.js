@@ -15,6 +15,7 @@ var hlsBroken = false;
 var pending = [];     // cancel functions of in-flight requests
 var trackPrefs = {};  // profile|showKey -> {a: audio language, s: subtitle language or null = none, f: forced}
 var downloads = {};   // "<server id, 8 chars>-<ratingKey>" -> base64 folder path of the offline copy (Disk.qml syncs it)
+var conversions = {}; // same tag -> {q, i, dl} Plex download-queue item still converting (dl: handed to the Freebox)
 var selections = {};  // partId -> {2: audioStreamID, 3: subtitleStreamID} from the last selectStreams()
 
 function uuid() {
@@ -145,6 +146,7 @@ function init(c) {
     profile = cfg.profile || "";
     trackPrefs = cfg.trackPrefs || {};
     downloads = cfg.downloads || {};
+    conversions = cfg.conversions || {};
     if (!clientId) {
         clientId = uuid();
         save();
@@ -153,7 +155,7 @@ function init(c) {
 
 function state() {
     return { clientId: clientId, userToken: userToken, server: server, profile: profile, trackPrefs: trackPrefs,
-             downloads: downloads };
+             downloads: downloads, conversions: conversions };
 }
 
 function logout() {
@@ -428,9 +430,9 @@ function selectedStream(part, type) {
     return list.filter(function (s) { return s.selected; })[0] || (type === 2 ? list[0] || null : null);
 }
 
+// The Freebox Player decodes this media as is, subtitles aside; else an offline copy is converted by Plex first.
 // anyNetwork: ignore the relay rule (the offline copy on the Freebox disk does not go through the Plex relay).
-// clientSubs: the app draws text subtitles itself, so only an image subtitle still forces a transcode (burn).
-function canDirectPlay(item, anyNetwork, clientSubs) {
+function boxCanPlay(item, anyNetwork) {
     var m = firstMedia(item), p = firstPart(item);
     if (!p || !p.key || (server && server.relay && !anyNetwork)) return false;
     if (DIRECT_CONTAINERS.indexOf(String(m.container || p.container).toLowerCase()) < 0) return false;
@@ -449,9 +451,14 @@ function canDirectPlay(item, anyNetwork, clientSubs) {
     if (a && a !== streamsOf(p, 2)[0]) return false;   // the box cannot switch audio tracks
     var acodec = String(a ? a.codec : m.audioCodec).toLowerCase();
     var dtsCore = (acodec === "dca" || acodec === "dts") && !/hd|ma|hra|x/i.test((a && a.profile) || "");
-    if (DIRECT_AUDIO.indexOf(acodec) < 0 && !dtsCore) return false;
+    return DIRECT_AUDIO.indexOf(acodec) >= 0 || dtsCore;
+}
 
-    return !selectedStream(p, 3) || !!(clientSubs && textSubtitle(item));
+// clientSubs: the app draws text subtitles itself, so only an image subtitle still forces a transcode (burn).
+// converted: the offline copy is the one Plex converted for the box (H.264 + the audio chosen at download time).
+function canDirectPlay(item, anyNetwork, clientSubs, converted) {
+    return (!!converted || boxCanPlay(item, anyNetwork))
+        && (!selectedStream(firstPart(item), 3) || !!(clientSubs && textSubtitle(item)));
 }
 
 function profileExtra(protocol) {
@@ -471,7 +478,9 @@ function playback(item, opts) {
     var protocol = opts.protocol || (direct ? "direct" : "hls");
     if (protocol === "direct" && !direct) protocol = "hls";
     if (protocol === "hls" && hlsBroken) protocol = "http";
+    // session: this transcode (stop/ping); id: the playback session the server lists, kept across restarts (opts.id).
     var res = { url: "", protocol: protocol, session: uuid(), offsetMs: opts.offsetMs || 0 };
+    res.id = opts.id || res.session;
     if (!p || !server || !server.uri) return res;
 
     var relay = !!server.relay, isDirect = protocol === "direct";
@@ -484,7 +493,7 @@ function playback(item, opts) {
         subtitles: selectedStream(p, 3) && !(opts.clientSubs && textSubtitle(item)) ? "burn" : "none",
         subtitleSize: 100, audioBoost: 100,
         offset: Math.floor(res.offsetMs / 1000), mediaBufferSize: 102400, autoAdjustQuality: 0,
-        session: res.session, "X-Plex-Session-Identifier": res.session,
+        session: res.session, "X-Plex-Session-Identifier": res.id,
         "X-Plex-Client-Profile-Name": "Generic", "X-Plex-Client-Profile-Extra": profileExtra(protocol),
         "X-Plex-Token": server.token
     };
@@ -501,7 +510,7 @@ function playback(item, opts) {
     if (isDirect) {
         var dq = clientParams();
         dq["X-Plex-Token"] = server.token;
-        dq["X-Plex-Session-Identifier"] = res.session;
+        dq["X-Plex-Session-Identifier"] = res.id;
         res.url = server.uri + p.key + "?" + qs(dq);
     } else {
         res.url = server.uri + "/video/:/transcode/universal/start." + (protocol === "hls" ? "m3u8" : "mkv") + "?" + q;
@@ -579,6 +588,57 @@ function fetchCues(item, cb) {
 function downloadTag(rk) { return server && rk ? String(server.machineIdentifier || "").slice(0, 8) + "-" + rk : ""; }
 function downloadPath(rk) { return downloads[downloadTag(rk)] || ""; }
 function setDownloads(map) { downloads = map || {}; save(); }
+
+// Plex download queue (docs/plex-api.md §6h): the server converts a copy the box cannot play into H.264 + the selected
+// audio, then serves the file. cb(err, {q, i}).
+function convert(item, cb) {
+    if (!server || !server.uri || !item || !item.ratingKey) return cb("Aucun serveur Plex sélectionné.");
+    var base = server.uri + "/downloadQueue", sess = uuid();
+    request("POST", base, server.token, BROWSE_MS, function (err, body) {
+        var q = (((body && body.MediaContainer) || {}).DownloadQueue || [])[0];
+        console.log("Plex conversion: queue", err || (q && q.id));
+        if (err || !q) return cb(err || "Conversion impossible sur ce serveur Plex.");
+        var params = {
+            keys: "/library/metadata/" + item.ratingKey, path: "/library/metadata/" + item.ratingKey,
+            mediaIndex: 0, partIndex: 0, protocol: "http", context: "static", location: "lan",
+            directPlay: 0, directStream: 1, directStreamAudio: 1, fastSeek: 1,
+            videoResolution: "1920x1080", maxVideoBitrate: 10000, videoQuality: 100, subtitles: "none",
+            session: sess, transcodeSessionId: sess, "X-Plex-Client-Profile-Name": "Generic",
+            "X-Plex-Client-Profile-Extra": profileExtra("http").replace("context=streaming", "context=static")
+        };
+        request("POST", base + "/" + q.id + "/add?" + qs(params), server.token, BROWSE_MS, function (e2, b2) {
+            var it = (((b2 && b2.MediaContainer) || {}).AddedQueueItems || [])[0];
+            console.log("Plex conversion: add", item.ratingKey, e2 || (it && it.id));
+            if (e2 || !it) return cb(e2 || "Conversion refusée par le serveur Plex.");
+            cb(null, { q: q.id, i: it.id });
+        }, "Generic");
+    }, "Generic");
+}
+
+// cb(err, status, progress): status deciding|waiting|processing|available|error|expired, progress 0-100.
+function conversion(c, cb) {
+    if (!server || !server.uri) return cb("Aucun serveur Plex sélectionné.");
+    request("GET", server.uri + "/downloadQueue/" + c.q + "/items/" + c.i, server.token, BROWSE_MS, function (err, body) {
+        var it = (((body && body.MediaContainer) || {}).DownloadQueueItem || [])[0] || {};
+        var ts = it.TranscodeSession || {};
+        console.log("Plex conversion:", c.q + "/" + c.i, err || it.status, ts.progress === undefined ? "" : ts.progress);
+        cb(err, it.status || "", Math.floor(ts.progress || 0));
+    }, "Generic");
+}
+
+// The converted file, fetched by the Freebox Server (same token shortcut as the original download).
+function conversionUrl(c) {
+    var p = clientParams();
+    p["X-Plex-Token"] = server.token;
+    return server.uri + "/downloadQueue/" + c.q + "/item/" + c.i + "/media?" + qs(p);
+}
+
+// Frees the converted file on the server.
+function endConversion(c) {
+    if (server && server.uri) request("DELETE", server.uri + "/downloadQueue/" + c.q + "/items/" + c.i, server.token, BROWSE_MS, null, "Generic");
+}
+
+function setConversions(map) { conversions = map || {}; save(); }
 
 function markHlsBroken() {
     hlsBroken = true;

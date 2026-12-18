@@ -15,7 +15,9 @@ QtObject {
     property var waiting: []
     property var tried: ({})        // folders from before the [tag] already looked up on Plex this session
     property var sizes: ({})        // bytes of ready copies by path: a finished copy never changes size
+    property var adding: ({})       // tags whose converted file is being handed to the Freebox (step())
     readonly property bool available: typeof Shell !== "undefined"
+    readonly property string convMark: " (version Freebox)"   // folder of a copy Plex converted for the box
 
     function fail(cb) {
         return function (e) { cb(String((e && (e.message || e.value)) || e || "erreur Freebox")); };
@@ -110,27 +112,77 @@ QtObject {
              : bytes > 0 ? Math.max(1, Math.round(bytes / 1048576)) + " Mo" : "";
     }
 
-    // item: full Plex metadata (Media/Part). The Freebox Server fetches the original file from the Plex server.
+    // item: full Plex metadata (Media/Part). The Freebox Server fetches the original file from the Plex server, or the
+    // copy Plex converts first when the box cannot play the original (HEVC, 10-bit, audio not first...): step().
     function download(item, cb) {
         var part = (((item.Media || [])[0] || {}).Part || [])[0], srv = Plex.state().server;
         if (!part || !part.key || !srv) return cb("Fichier introuvable");
-        var tag = Plex.downloadTag(item.ratingKey), path = "";
+        var tag = Plex.downloadTag(item.ratingKey), path = "", conv = !!tag && !Plex.boxCanPlay(item, true);
         ensure(function (err) {
             if (err) return cb(err);
-            // " [tag]" links the folder back to its Plex item (player menus, local file preferred from the library).
-            folder(root, title(item) + (tag ? " [" + tag + "]" : "")).then(function (dir) {
-                path = dir;
-                // shortcut: the server token sits in the task until list() deletes it once done (a failed task: until its row is deleted); use a /security/token delegation token once checked on a real PMS.
-                return client.downloads.add.create({ download_url: srv.uri + part.key + "?download=1&X-Plex-Token=" + srv.token,
-                                                     download_dir: dir });
-            }).then(function () {
-                var map = Plex.state().downloads;
-                if (tag) map[tag] = path;
-                Plex.setDownloads(map);
-                cb(null);
-            }, fail(cb));
+            // The Plex queue first, so a server without it leaves no empty folder behind.
+            (conv ? Plex.convert : function (it, next) { next(null, null); })(item, function (e, c) {
+                if (e) return cb(e);
+                // " [tag]" links the folder back to its Plex item (player menus, local file preferred from the library).
+                folder(root, title(item) + (c ? convMark : "") + (tag ? " [" + tag + "]" : "")).then(function (dir) {
+                    path = dir;
+                    if (c) return null;   // step() adds the task once Plex has converted the file
+                    // shortcut: the server token sits in the task until list() deletes it once done (a failed task: until its row is deleted); use a /security/token delegation token once checked on a real PMS.
+                    return client.downloads.add.create({ download_url: srv.uri + part.key + "?download=1&X-Plex-Token=" + srv.token,
+                                                         download_dir: dir });
+                }).then(function () {
+                    var map = Plex.state().downloads, cv = Plex.state().conversions;
+                    if (tag) map[tag] = path;
+                    Plex.setDownloads(map);
+                    if (c) { cv[tag] = c; Plex.setConversions(cv); }
+                    cb(null);
+                }, function (e2) {
+                    if (c) Plex.endConversion(c);
+                    fail(cb)(e2);
+                });
+            });
         });
     }
+
+    // Copy that Plex converts for the box: cb(state) "conversion NN %" or "error" while Plex works, null once the
+    // Freebox has the file (the task states apply). Hands the file to the Freebox when ready, frees it on Plex after.
+    // shortcut: a conversion only advances while a page polls it (detail page, menu, Téléchargements); add a timer in
+    // main.qml if waiting for the next visit bothers.
+    function step(tag, task, cb) {
+        var cv = Plex.state().conversions, c = cv[tag];
+        if (!c) return cb(null);
+        if (c.dl) {
+            // No task: done and cleared by list(), or deleted; a task list older than the hand-over can miss it, hence 1 min.
+            if (task ? task.status === "done" : Date.now() - c.dl > 60000) {
+                Plex.endConversion(c);
+                delete cv[tag];
+                Plex.setConversions(cv);
+            }
+            return cb(null);
+        }
+        Plex.conversion(c, function (err, st, pct) {
+            if (Plex.state().conversions[tag] !== c) return cb(null);   // deleted meanwhile
+            if (c.dl || adding[tag]) return cb("0 %");                 // another poll handed it over
+            if (err) return cb("conversion " + (c.pct || 0) + " %");    // a missed poll is not a failure
+            if (st === "error" || st === "expired") return cb("error");
+            c.pct = pct;
+            if (st !== "available") return cb("conversion " + pct + " %");
+            adding[tag] = true;
+            client.downloads.add.create({ download_url: Plex.conversionUrl(c), download_dir: Plex.state().downloads[tag] })
+                .then(function () {
+                    delete adding[tag];
+                    c.dl = Date.now();
+                    Plex.setConversions(Plex.state().conversions);
+                    cb("0 %");
+                }, function (e) {
+                    delete adding[tag];
+                    fail(function (m) { console.log("Disk: converted file not added:", m); cb("error"); })(e);
+                });
+        });
+    }
+
+    // The offline copy of rk is the one Plex converted for the box (H.264, one audio track).
+    function convertedCopy(rk) { return bare(Plex.downloadPath(rk)).indexOf(convMark + " [") >= 0; }
 
     // cb(err, [{name, path, info, bytes, taskId, tag, ratingKey}]): info "" = ready, else progress or error text; taskId -1
     // when no download runs; ratingKey "" unless the copy comes from the current server. Deletes finished tasks (the files
@@ -143,9 +195,10 @@ QtObject {
                 tasks = t || [];
                 return client.fs.ls(root).read();
             }).then(function (files) {
-                var tags = {};
+                var tags = {}, taskOf = {};
                 var out = (files || []).filter(function (f) { return f.type === "dir" && f.name.charAt(0) !== "."; }).map(function (f) {
                     var t = tasks.filter(function (x) { return x.download_dir && bare(x.download_dir) === bare(f.path); })[0];
+                    taskOf[f.path] = t;
                     if (t && t.status === "done") client.downloads(t.id).destroy();
                     var busy = !!t && t.status !== "done", p = parse(f.name);
                     if (p.tag) tags[p.tag] = f.path;
@@ -171,6 +224,11 @@ QtObject {
                 // Ready titles: size = their files (one small listing each, LAN only).
                 var left = out.length + 1, settle = function () { if (--left === 0) cb(null, out); };
                 out.forEach(function (x) {
+                    if (x.tag && Plex.state().conversions[x.tag])
+                        return step(x.tag, taskOf[x.path], function (s) {
+                            if (s) x.info = s === "error" ? "Erreur (conversion Plex)" : s.replace(/^conversion/, "Conversion par Plex :");
+                            settle();
+                        });
                     if (x.taskId >= 0) return settle();
                     if (sizes[x.path]) { x.bytes = sizes[x.path]; return settle(); }
                     client.fs.ls(x.path).read().then(function (inner) {
@@ -208,6 +266,12 @@ QtObject {
         ensure(function (err) {
             if (err) return cb(err);
             var rm = function () { return client.fs.rm.create({ files: [x.path] }); }, map = Plex.state().downloads;
+            var cv = Plex.state().conversions;
+            if (x.tag && cv[x.tag]) {
+                Plex.endConversion(cv[x.tag]);
+                delete cv[x.tag];
+                Plex.setConversions(cv);
+            }
             if (x.tag) delete map[x.tag];
             delete sizes[x.path];
             Plex.setDownloads(map);
@@ -238,7 +302,7 @@ QtObject {
         });
     }
 
-    // cb(state) of Plex item rk on the disk: "" not there, "ready", "NN %" downloading, "error".
+    // cb(state) of Plex item rk on the disk: "" not there, "ready", "NN %" downloading, "conversion NN %", "error".
     function status(rk, cb) {
         var path = available ? Plex.downloadPath(rk) : "";
         if (!path) return cb("");
@@ -246,7 +310,9 @@ QtObject {
             if (err) return cb("ready");
             client.downloads.read().then(function (t) {
                 var x = (t || []).filter(function (x) { return x.download_dir && bare(x.download_dir) === bare(path); })[0];
-                cb(!x || x.status === "done" ? "ready" : x.status === "error" ? "error" : Math.floor((x.rx_pct || 0) / 100) + " %");
+                step(Plex.downloadTag(rk), x, function (s) {
+                    cb(s || (!x || x.status === "done" ? "ready" : x.status === "error" ? "error" : Math.floor((x.rx_pct || 0) / 100) + " %"));
+                });
             }, function () { cb("ready"); });
         });
     }
@@ -255,6 +321,7 @@ QtObject {
     function label(state, bytes) {
         return state === "ready" ? "Téléchargé sur la Freebox"
              : state === "error" ? "Échec du téléchargement : voir Téléchargements"
+             : state.indexOf("conversion") === 0 ? "Conversion par Plex : " + state.slice(11)
              : state ? "Téléchargement en cours : " + state
              : "Télécharger sur la Freebox" + (bytes ? "  ·  " + sizeText(bytes) : "");
     }

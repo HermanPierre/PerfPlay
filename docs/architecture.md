@@ -100,7 +100,7 @@ and never throws into callers: errors go to `cb(err)`.
 
 ## Persistence (api, Store.qml)
 Keeps `clientId` (generated once, stable), `userToken`, `server`, `profile`, `trackPrefs` (per-show track languages),
-`downloads` (offline copy folders), i.e. `Plex.state()`. Exposes `load()` → the saved object as is
+`downloads` (offline copy folders), `conversions` (copies Plex is converting), i.e. `Plex.state()`. Exposes `load()` → the saved object as is
 (`{}` if nothing saved: `Plex.init` applies the defaults) and `save(obj)`. `main.qml` (already written) wires it into `Plex.init`;
 pages never touch Store. Persistence on the box is undocumented: create the backend dynamically with
 `Qt.createQmlObject` inside try/catch, in this order: `Qt.labs.settings 1.0` Settings, then
@@ -378,4 +378,6 @@ fakeplex: `/hubs/search` matching titles (case and accent insensitive) across mo
 - `app/plex/Disk.qml` copies a title to the Freebox Server disk through the Freebox OS API (permissions downloader +
   explorer), one folder per title in `<download dir>/PerfPlay/`; `DownloadsPage` lists, plays and deletes them, and
   Store keeps the folder map (`downloads`). `Shell` does not exist on the Mac: every Disk call answers with an error there.
+- A title the box cannot play as is gets converted by Plex first (docs/plex-api.md §6h); Store keeps the pending ones
+  (`conversions`), which only advance while a page polls the download state.
 - The disk is shared by the household: a profile never opens a copy of an item its own Plex token cannot reach.

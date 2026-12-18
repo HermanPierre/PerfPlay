@@ -212,6 +212,42 @@ TestCase {
         compare(Plex.canDirectPlay({}), false);
         compare(Plex.canDirectPlay(null), false);
         withServer({ relay: true }, function () { compare(Plex.canDirectPlay(meta("1001")), false, "relay"); });
+
+        // A copy Plex converted for the box plays as is; only the subtitle rule is left.
+        var hi10 = JSON.parse(JSON.stringify(m));
+        hi10.Media[0].Part[0].Stream[0].profile = "high 10";
+        compare(Plex.boxCanPlay(hi10, true), false, "Hi10P: converted before download");
+        compare(Plex.canDirectPlay(hi10, true, false, true), true, "converted copy");
+        hi10.Media[0].Part[0].Stream[3].selected = true;
+        compare(Plex.canDirectPlay(hi10, true, true, true), true, "converted copy, SRT drawn by the app");
+        hi10.Media[0].Part[0].Stream[3].selected = false;
+        hi10.Media[0].Part[0].Stream[4].selected = true;
+        compare(Plex.canDirectPlay(hi10, true, true, true), false, "converted copy, PGS needs a burn");
+        compare(Plex.boxCanPlay(meta("1003"), true), true, "subtitles do not count");
+    }
+
+    function test_06c_conversion() {
+        var c = ok(function (cb) { Plex.convert(meta("1004"), cb); });
+        compare(c.q, 1);
+        verify(c.i > 0);
+        var add = logged(function (e) { return e.path === "/downloadQueue/1/add"; });
+        compare(add.query.keys, "/library/metadata/1004");
+        compare(add.query.subtitles, "none");
+        verify(add.query["X-Plex-Client-Profile-Extra"].indexOf("context=static") > 0, "static transcode target");
+        function poll() {
+            var box = { done: false };
+            Plex.conversion(c, function (err, st, pct) { box = { done: true, err: err, st: st, pct: pct }; });
+            for (var i = 0; i < 400 && !box.done; ++i) wait(25);
+            compare(box.err, null);
+            return box;
+        }
+        var first = poll();
+        compare(first.st, "processing");
+        compare(first.pct, 40);
+        compare(poll().st, "available");
+        compare(http("GET", Plex.conversionUrl(c)).status, 200);
+        Plex.endConversion(c);
+        verify(logged(function (e) { return e.method === "DELETE" && e.path === "/downloadQueue/1/items/" + c.i; }), "freed on Plex");
     }
 
     function test_07_playback() {
@@ -247,6 +283,9 @@ TestCase {
         compare(q["X-Plex-Client-Profile-Name"], "Generic");
         verify(q["X-Plex-Client-Profile-Extra"].indexOf("add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mpegts") === 0);
         verify(Plex.playback(hevc, {}).session !== h.session, "new session each call");
+        var again = Plex.playback(hevc, { id: h.id, maxVideoBitrate: 2000 });   // quality change: one stream on the server
+        compare(query(again.url)["X-Plex-Session-Identifier"], h.id);
+        verify(again.session !== h.session, "new transcode under the same playback session");
         verify(http("GET", h.url).responseText.indexOf("#EXTM3U") === 0);
         compare(Plex.playback(hevc, { protocol: "direct" }).protocol, "hls", "direct refused when not playable");
 

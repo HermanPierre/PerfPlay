@@ -36,6 +36,7 @@ TOKEN_PROFILE = {USER_TOKEN: "fakeprincipal", **{"fake-token-" + u: u for u in S
 ALLOWED = {"fakeenfants": {"1"}}  # like a real PMS, a restricted profile's tokens only reach these sections
 DECIDED = set()  # transcode sessions opened by a decision (subtitle extraction needs one)
 HIDDEN = set()  # ratingKeys removed from the continue hub until played again
+QUEUE = {}  # download-queue item id -> {"key", "polls"}: converted copies for the Freebox (Plex.convert)
 DURATION = 60000  # every item plays the same 60 s test video
 LOCK = threading.RLock()
 LOG, PINS, POSTERS = [], {}, {}
@@ -630,6 +631,39 @@ class Handler(BaseHTTPRequestHandler):
                                      directPlayDecisionCode=1000 if direct else 3000, transcodeDecisionCode=1001))
         if p in ("/video/:/transcode/universal/stop", "/video/:/transcode/universal/ping"):
             return self.send(200)
+        # ---- download queue: copies Plex converts for the Freebox (Plex.convert), begin ----
+        # One queue (id 1). An item is "processing" at 40 % on its first status read, then "available".
+        if p.startswith("/downloadQueue") and self.headers.get("X-Plex-Platform") != "Generic" and not p.endswith("/media"):
+            return self.send(400, {"error": "Bad Request"})  # like the real PMS for transcode requests
+        if p == "/downloadQueue" and cmd == "POST":
+            return self.send(200, mc(size=1, DownloadQueue=[dict(id=1, status="available", itemCount=len(QUEUE))]))
+        if p == "/downloadQueue/1/add" and cmd == "POST":
+            if not re.fullmatch(r"/library/metadata/\d+", q.get("keys", "")) or q.get("keys") != q.get("path"):
+                return self.send(400, {"error": "Bad Request"})
+            with LOCK:
+                i = max(QUEUE, default=0) + 1
+                QUEUE[i] = {"key": q["keys"], "polls": 0}
+            return self.send(200, mc(size=1, AddedQueueItems=[dict(id=i, key=q["keys"])]))
+        if m := re.fullmatch(r"/downloadQueue/1/items?/(\d+)(/media)?", p):
+            with LOCK:
+                it = QUEUE.get(int(m[1]))
+                if it and cmd == "DELETE":
+                    del QUEUE[int(m[1])]
+                    return self.send(200)
+                if it and m[2]:
+                    ready = it["polls"] > 1
+                elif it:
+                    it["polls"] += 1
+                    done = it["polls"] > 1
+                    return self.send(200, mc(size=1, DownloadQueueItem=[dict(
+                        id=int(m[1]), key=it["key"], status="available" if done else "processing",
+                        TranscodeSession=dict(progress=100.0 if done else 40.0, complete=done))]))
+            if not it:
+                return self.send(404, {"error": "Not Found"})
+            if not ready:
+                return self.send(503, {"error": "Not ready"})
+            return self.send_file(os.path.join(CACHE, "transcode.mkv"), "video/x-matroska")
+        # ---- download queue, end ----
         # ---- text subtitles drawn by the app (app/plex/Subs.js), begin ----
         if m := re.fullmatch(r"/library/streams/(\d+)(?:\.\w+)?", p):
             with LOCK:
