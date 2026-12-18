@@ -235,7 +235,9 @@ TestCase {
         compare(issues(function (md, s) { s[0].codec = "hevc"; s[0].bitDepth = 10; }), "La Freebox ne lit pas la vidéo HEVC.");
         compare(issues(function (md, s) { s[0].profile = "high 10"; s[0].level = 51; }), "La Freebox ne lit pas la vidéo en 10 bits. | La Freebox ne lit pas la vidéo H.264 niveau 5.1.");
         compare(issues(function (md, s) { s[1].selected = false; s[2].selected = true; s[2].profile = "ma"; }),
-                "Le fichier démarre en Français et la Freebox ne sait pas passer en Anglais. | La Freebox ne lit pas le son DTS-HD.");
+                "La Freebox ne lit pas le son DTS-HD. | Elle ne sait pas non plus changer la langue d'un fichier : elle lirait en Français, pas en Anglais.")
+        compare(issues(function (md, s) { s[1].selected = false; s[2].selected = true; }),
+                "La Freebox lit l'original en Français, mais pas en Anglais : elle ne sait pas changer la langue d'un fichier.");
         compare(issues(function (md, s) { s[1].codec = "truehd"; s[0].height = 2160; }), "La Freebox ne lit pas l'image en 4K. | La Freebox ne lit pas le son TrueHD.");
     }
 

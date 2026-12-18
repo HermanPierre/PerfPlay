@@ -454,12 +454,14 @@ function boxIssues(item, anyNetwork) {
     }
 
     var a = selectedStream(p, 2), all = streamsOf(p, 2);
-    var lang = function (s) { return s.language || s.languageCode || "?"; };
-    if (a && a !== all[0])   // the box cannot switch audio tracks
-        out.push("Le fichier démarre en " + lang(all[0]) + " et la Freebox ne sait pas passer en " + lang(a) + ".");
     var acodec = String(a ? a.codec : m.audioCodec).toLowerCase(), dts = acodec === "dca" || acodec === "dts";
     if (DIRECT_AUDIO.indexOf(acodec) < 0 && !(dts && !/hd|ma|hra|x/i.test((a && a.profile) || "")))   // DTS core plays
         out.push(no + "le son " + codecName(acodec) + (dts ? "-HD" : "") + ".");
+    var lang = function (s) { return "en " + (s.language || s.languageCode || "?"); };
+    if (a && a !== all[0]) {   // the box always plays the file's first audio track
+        if (out.length) out.push("Elle ne sait pas non plus changer la langue d'un fichier : elle lirait " + lang(all[0]) + ", pas " + lang(a) + ".");
+        else out.push("La Freebox lit l'original " + lang(all[0]) + ", mais pas " + lang(a) + " : elle ne sait pas changer la langue d'un fichier.");
+    }
     return out;
 }
 

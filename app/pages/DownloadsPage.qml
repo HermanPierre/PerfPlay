@@ -127,7 +127,7 @@ FocusScope {
             out.push({ t: "Pourquoi :" });
             d.why.slice(0, 3).forEach(function (w) { out.push({ t: "•  " + w }); });
         }
-        out.push({ t: "Plex a donc fait une copie que la Freebox lit." }, { t: "Ce que ça change", b: true, gap: true },
+        out.push({ t: "Plex a donc fait une copie" + (d.lang ? " en " + d.lang + " seulement" : "") + ", que la Freebox lit." }, { t: "Ce que ça change", b: true, gap: true },
                  { t: "•  Une seule langue : " + (d.lang ? d.lang + ", choisie" : "celle choisie") + " au téléchargement" }, { t: "•  Sous-titres : toujours au choix" });
         return out;
     }

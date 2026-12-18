@@ -981,7 +981,7 @@ FocusScope {
                 thumb: modelData.thumb || ""
                 title: ""   // Poster's own title is one elided line: 2 lines drawn below instead
                 progress: +modelData.viewOffset && +modelData.duration ? modelData.viewOffset / modelData.duration : 0
-                watched: +modelData.viewCount > 0
+                watched: +modelData.viewCount > 0 && !(+modelData.viewOffset > 0)
                 Rectangle {   // current episode
                     visible: modelData.ratingKey == page.item.ratingKey
                     x: 6

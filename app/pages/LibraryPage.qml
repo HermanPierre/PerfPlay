@@ -287,7 +287,7 @@ FocusScope {
             height: 240
             title: model.title
             thumb: model.thumb
-            watched: model.type === "show" ? model.leafCount > 0 && model.viewedLeafCount >= model.leafCount : model.viewCount > 0
+            watched: model.type === "show" ? model.leafCount > 0 && model.viewedLeafCount >= model.leafCount : model.viewCount > 0 && !(model.viewOffset > 0)
         }
     }
 

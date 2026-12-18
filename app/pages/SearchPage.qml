@@ -153,7 +153,7 @@ FocusScope {
             title: page.label(modelData)
             thumb: String(modelData.type === "episode" && modelData.grandparentThumb ? modelData.grandparentThumb : modelData.thumb || "")
             watched: modelData.type === "show" || modelData.type === "season"
-                ? +modelData.leafCount > 0 && +modelData.viewedLeafCount >= +modelData.leafCount : +modelData.viewCount > 0
+                ? +modelData.leafCount > 0 && +modelData.viewedLeafCount >= +modelData.leafCount : +modelData.viewCount > 0 && !(+modelData.viewOffset > 0)
         }
     }
 

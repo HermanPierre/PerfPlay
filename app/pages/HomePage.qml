@@ -51,7 +51,7 @@ FocusScope {
             progress: m.viewOffset && m.duration ? m.viewOffset / m.duration : 0,
             sub: m.sub || "",
             search: m.type === "search",
-            watched: m.type === "show" ? m.leafCount > 0 && m.viewedLeafCount >= m.leafCount : m.viewCount > 0
+            watched: m.type === "show" ? m.leafCount > 0 && m.viewedLeafCount >= m.leafCount : m.viewCount > 0 && !(m.viewOffset > 0)   // in progress: the bar, not the tick
         };
     }
 
