@@ -276,8 +276,11 @@ TestCase {
         verify(Plex.boxCanPlay(dv8, true));
         verify(Plex.profileExtra("http").indexOf("videoCodec=h264,hevc,vp9") > 0);
         Plex.markDirectBroken();
-        compare(Plex.boxIssues(hevc4k, true).length, 2, "after a refused direct play: Révolution rules");
+        compare(Plex.boxIssues(hevc4k, true).length, 3, "after a refused direct play: no 4K, no HEVC, no E-AC3");
+        verify(!Plex.boxCanPlay(mpeg2, true), "safe rules: H.264 only");
+        verify(Plex.profileExtra("http").indexOf("videoCodec=h264&audioCodec=aac,ac3&") > 0);
         Plex.setPlayer("");
+        verify(Plex.boxCanPlay(mpeg2, true), "a new start: the model's rules again");
     }
 
     function test_06d_downloading_badge() {

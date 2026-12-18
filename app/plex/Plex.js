@@ -8,8 +8,10 @@ var DIRECT_CONTAINERS = ["mkv", "mp4", "mov", "ts", "mpegts", "avi"];
 var DIRECT_AUDIO = ["aac", "ac3", "eac3", "mp3", "flac", "vorbis"];
 // Player model, from fbx.system Device.model (main.qml). Révolution (fbx6hd, Atom CE4100): H.264 up to 1080p and level
 // 4.1, MPEG-2, VC-1, MPEG-4. Devialet / One (fbx7hd-delta, fbx7hd: Snapdragon 835, 4K HDR10): H.264 up to level 5.1,
-// HEVC and VP9 (10-bit too) up to 4K; the old codecs are left to Plex (not checked on that chip). Unknown: Révolution.
-var player4k = false;
+// HEVC and VP9 (10-bit too) up to 4K; the old codecs are left to Plex (not checked on that chip). Any other model:
+// Révolution rules. playerSafe: a direct play was refused, so only what every Freebox Player decodes (the TV format):
+// H.264 up to 1080p 8-bit level 4.1 with AAC or AC3; anything else goes through Plex.
+var player4k = false, playerSafe = false;
 // Subtitle codecs the app draws itself (Subs.js); image ones (pgs, vobsub, dvb...) stay burned by the server.
 var TEXT_SUBS = ["srt", "subrip", "ass", "ssa", "webvtt", "vtt", "mov_text", "tx3g", "text", "smi", "sami"];
 
@@ -444,12 +446,13 @@ function selectedStream(part, type) {
 // What the Freebox Player cannot decode in this media (subtitles aside), [] = it plays it as is; else an offline copy
 // is converted by Plex first. Short French sentences, shown in the Téléchargements info box.
 // anyNetwork: ignore the relay rule (the offline copy on the Freebox disk does not go through the Plex relay).
-function setPlayer(model) { player4k = /^fbx7/.test(String(model || "")); }
-// A direct play the Player refused (QtMultimedia on the Devialet is unverified): Révolution rules until the app restarts,
-// so the fallback transcodes instead of copying the same HEVC again.
+function setPlayer(model) { player4k = /^fbx7/.test(String(model || "")); playerSafe = false; }
+// A direct play the Player refused (a model or codec not checked here): safe rules until the app restarts, so the
+// fallback has Plex convert the file instead of copying the same stream again.
 function markDirectBroken() {
-    if (player4k) console.log("Plex: direct play failed, H.264 1080p rules from now on");
+    if (!playerSafe) console.log("Plex: direct play failed, H.264 1080p + AAC/AC3 only from now on");
     player4k = false;
+    playerSafe = true;
 }
 
 function boxIssues(item, anyNetwork) {
@@ -465,7 +468,7 @@ function boxIssues(item, anyNetwork) {
     if (vcodec === "h264") {
         if ((parseInt(v.bitDepth, 10) || 8) > 8 || /10/.test(v.profile || "")) out.push(no + "la vidéo en 10 bits.");
         if ((parseInt(v.level, 10) || 0) > (player4k ? 51 : 41)) out.push(no + "la vidéo H.264 niveau " + (v.level / 10).toFixed(1) + ".");
-    } else if ((player4k ? ["hevc", "vp9"] : ["mpeg2video", "vc1", "mpeg4"]).indexOf(vcodec) < 0) {
+    } else if ((playerSafe ? [] : player4k ? ["hevc", "vp9"] : ["mpeg2video", "vc1", "mpeg4"]).indexOf(vcodec) < 0) {
         out.push(no + "la vidéo " + codecName(vcodec) + ".");
     }
     // Dolby Vision without an HDR10 base layer (profile 5) shows wrong colours on an HDR10 Player: Plex tone-maps it.
@@ -473,7 +476,8 @@ function boxIssues(item, anyNetwork) {
 
     var a = selectedStream(p, 2);
     var acodec = String(a ? a.codec : m.audioCodec).toLowerCase(), dts = acodec === "dca" || acodec === "dts";
-    if (DIRECT_AUDIO.indexOf(acodec) < 0 && !(dts && !/hd|ma|hra|x/i.test((a && a.profile) || "")))   // DTS core plays
+    if ((playerSafe ? ["aac", "ac3"] : DIRECT_AUDIO).indexOf(acodec) < 0
+            && !(dts && !playerSafe && !/hd|ma|hra|x/i.test((a && a.profile) || "")))   // DTS core plays
         out.push(no + "le son " + codecName(acodec) + (dts ? "-HD" : "") + ".");
     return out;
 }
@@ -497,7 +501,8 @@ function profileExtra(protocol) {
         "add-transcode-target(type=videoProfile&context=streaming&protocol="
             + (protocol === "http" ? "http&container=mkv" : "hls&container=mpegts") + "&videoCodec=h264&audioCodec=aac,ac3)",
         "add-direct-play-profile(type=videoProfile&container=mkv,mp4,mov,mpegts,avi&videoCodec="
-            + (player4k ? "h264,hevc,vp9" : "h264,mpeg2video,vc1,mpeg4") + "&audioCodec=aac,ac3,eac3,mp3&subtitleCodec=*)",
+            + (playerSafe ? "h264" : player4k ? "h264,hevc,vp9" : "h264,mpeg2video,vc1,mpeg4")
+            + "&audioCodec=" + (playerSafe ? "aac,ac3" : "aac,ac3,eac3,mp3") + "&subtitleCodec=*)",
         "add-limitation(scope=videoCodec&scopeName=h264&type=upperBound&name=video.level&value=" + (player4k ? 51 : 41) + "&isRequired=true)",
         "add-limitation(scope=videoCodec&scopeName=h264&type=upperBound&name=video.bitDepth&value=8&isRequired=true)"
     ].join("+");

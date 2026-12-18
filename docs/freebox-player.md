@@ -119,7 +119,9 @@ Free's own player OSD also handles `Key_Help` (toggle info panel) and `Key_Retur
   4K H.265 and VP9 files play since firmware 1.0.13 ([freenews 2020](https://www.freenews.fr/non-classe/tour-promesses-freebox-delta-18-mois)).
 - **Audio**: DTS decode + passthrough since 1.2.3; AC3/E-AC3/Atmos passthrough in the file explorer ([blog p=10822](https://dev.freebox.fr/blog?p=10822)).
 - **UNVERIFIED**: that QtMultimedia `MediaPlayer` reaches the HEVC/VP9 decoders (the facts above are Free's own player);
-  MPEG-2 / VC-1 / MPEG-4 support on that chip. The app sends those to Plex and falls back to H.264 1080p after a failed direct play.
+  MPEG-2 / VC-1 / MPEG-4 support on that chip. The app sends those to Plex.
+- **Any Player** (other models, unchecked codecs): after a refused direct play the app keeps to H.264 up to 1080p with
+  AAC/AC3 until it restarts (`Plex.markDirectBroken`). `Device.model` = `fbx6hd` measured on the Révolution (2026-12-18).
 
 ## 5. Qt version and performance
 
