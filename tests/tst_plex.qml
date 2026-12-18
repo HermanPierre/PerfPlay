@@ -286,6 +286,50 @@ TestCase {
         compare(Plex.canDirectPlay(meta("1003")), true, "subtitle cleared");
     }
 
+    function test_08b_text_subtitles() {
+        var ep = meta("2201"), part = ep.Media[0].Part[0], s = part.Stream;   // video, aac, embedded srt fre, sidecar srt eng
+        compare(Plex.textSubtitle(ep), null, "nothing selected");
+        fails(function (cb) { Plex.subtitleCues(ep, cb); });
+
+        http("POST", base + "/_log/clear");
+        ok(function (cb) { Plex.selectStreams(part.id, undefined, s[3].id, cb); });
+        compare(Plex.textSubtitle(ep).id, s[3].id);
+        compare(Plex.canDirectPlay(ep), false, "a subtitle still forces a burn by default");
+        compare(Plex.canDirectPlay(ep, false, true), true, "drawn by the app");
+        compare(Plex.playback(ep, {}).protocol, "hls");
+        var d = Plex.playback(ep, { clientSubs: true });
+        compare(d.protocol, "direct");
+        verify(logged(function (e) {
+            return e.path.indexOf("/decision") > 0 && e.query.session === d.session && e.query.subtitles === "none";
+        }), "no burn asked in the decision");
+        var cues = ok(function (cb) { Plex.subtitleCues(ep, cb); });
+        compare(cues.length, 2);
+        compare(cues[0].t, "Bonjour & bienvenue à l'écluse (eng)", "sidecar asked in UTF-8, parsed");
+        compare(cues[1].top, true);
+        verify(logged(function (e) { return e.path === "/library/streams/" + s[3].id && e.query.encoding === "utf-8"; }));
+        var gone = JSON.parse(JSON.stringify(ep));
+        gone.Media[0].Part[0].Stream[3].key = "/library/streams/1";
+        fails(function (cb) { Plex.subtitleCues(gone, cb); });
+        verify(logged(function (e) { return e.path === "/library/streams/1" && e.query.encoding === undefined; }), "bare key tried last");
+
+        ok(function (cb) { Plex.selectStreams(part.id, undefined, s[2].id, cb); });
+        cues = ok(function (cb) { Plex.subtitleCues(ep, cb); });
+        compare(cues[0].s, 1000);
+        compare(cues[1].t, "Deuxième réplique (fre)", "embedded track extracted by the server");
+        var x = logged(function (e) { return e.path === "/subtitles/:/transcode/universal/start"; });
+        verify(x && x.query.subtitles === "sidecar" && x.query.path === "/library/metadata/2201" && x.query.session);
+        verify(x.query["X-Plex-Client-Profile-Extra"].indexOf("type=subtitleProfile&context=all&protocol=http&container=srt") > 0);
+        verify(logged(function (e) { return e.path === "/video/:/transcode/universal/stop" && e.query.session === x.query.session; }));
+        ok(function (cb) { Plex.selectStreams(part.id, undefined, 0, cb); });
+
+        var m = meta("1003"), ms = m.Media[0].Part[0].Stream;   // video, aac, dts, srt, pgs
+        ok(function (cb) { Plex.selectStreams(m.Media[0].Part[0].id, ms[1].id, ms[4].id, cb); });
+        compare(Plex.textSubtitle(m), null, "PGS is an image");
+        compare(Plex.canDirectPlay(m, false, true), false, "PGS is still burned");
+        compare(query(Plex.playback(m, { clientSubs: true }).url).subtitles, "burn");
+        ok(function (cb) { Plex.selectStreams(m.Media[0].Part[0].id, ms[1].id, 0, cb); });
+    }
+
     function test_09_hls_broken() {
         var hevc = meta("1002");
         Plex.markHlsBroken();

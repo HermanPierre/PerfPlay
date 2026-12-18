@@ -34,6 +34,7 @@ live TV, search, multi-user/Plex Home switching, downloads.
 | `app/main.qml` | lead | Application root, PageStack, startup routing, arg overrides |
 | `app/PageStack.qml` | lead | Minimal page stack that keeps pages alive (instant back) |
 | `app/plex/Plex.js` | api | All Plex HTTP: auth, servers, browse, images, playback URLs, timeline |
+| `app/plex/Subs.js` | api | Text subtitle parser (SRT, WebVTT, ASS/SSA) + cue lookup; self-test `node tools/test_subs.js` |
 | `app/plex/Store.qml` | api | Persistence of clientId, userToken, server (see "Persistence") |
 | `app/pages/LoginPage.qml` | login | PIN login + server choice |
 | `app/pages/HomePage.qml` | browse | Rows: Continue watching, Recently added, one row per library |
@@ -82,8 +83,11 @@ children(ratingKey, cb)       // → [Metadata] seasons or episodes
 imageUrl(path, w, h)          // → string, server-resized image URL ("" if no path)
 // playback
 selectStreams(partId, audioStreamID, subtitleStreamID, cb)   // subtitleStreamID 0 = none
-canDirectPlay(item)           // → bool, see Playback rules
+canDirectPlay(item, anyNetwork, clientSubs)   // → bool, see Playback rules
 playback(item, opts)          // see Playback rules → {url, protocol, session, offsetMs}
+textSubtitle(item)            // → selected subtitle Stream if it is text (srt, ass, ssa, vtt, mov_text, smi...), else null
+subtitleCues(item, cb)        // → Subs.parse() cues [{s, e, t, top}] of that subtitle (docs/plex-api.md §6g)
+// Subs.js: parse(text, codecHint) → cues sorted, never overlapping; at(cues, ms, hint) → {t, top, i} (pass i back)
 markHlsBroken()               // called by PlayerPage when hls failed; later transcodes default to http
 timeline(item, state, timeMs, session)   // fire-and-forget; state playing|paused|stopped|buffering
 pingTranscode(session)        // fire-and-forget
@@ -124,14 +128,17 @@ LocalStorage — whichever works on the Player; desktop fallback allowed).
 - `Plex.canDirectPlay(item)` (exported, pure, unit-tested): true only if container ∈ mkv/mp4/mov/ts/avi;
   video = H.264 8-bit (bitDepth ≤ 8, not "high 10"), level ≤ 41, height ≤ 1080, or mpeg2video/vc1/mpeg4;
   the selected audio stream is aac/ac3/eac3/mp3/flac/vorbis/dts-core AND is the first audio stream of the part;
-  no subtitle stream selected; not a relay connection.
+  no subtitle stream selected (with `clientSubs`, a text subtitle is allowed); not a relay connection.
 - `playback(item, opts)` opts `{offsetMs, protocol}`; protocol `"direct"` (only if canDirectPlay), `"hls"`
   (start.m3u8) or `"http"` (progressive `start.mkv?protocol=http`), default = direct if possible else hls.
   Returns `{url, protocol, session, offsetMs}`. Transcodes: `directStream=1`, Generic profile + Profile-Extra
-  (docs/plex-api.md §6a), new `session` id each call, `subtitles=burn` when a subtitle is selected (selection is
+  (docs/plex-api.md §6a), new `session` id each call, `subtitles=burn` when a subtitle is selected and not drawn by the app (selection is
   stored server-side by `selectStreams` beforehand), relay → `maxVideoBitrate=2000&location=wan`.
   URLs carry `X-Plex-Token` and the client `X-Plex-*` params as query params (MediaPlayer sends no headers).
-- Subtitles: any selected subtitle → burn-in by the server (SRT/ASS/PGS alike). The box renders nothing.
+- Subtitles: **text** subtitles (SRT, ASS/SSA, WebVTT, mov_text, SAMI; sidecar or embedded) are drawn by the app:
+  `playback(item, {clientSubs: true})` keeps direct play (and the offline copy) and asks the server for
+  `subtitles=none`, then `subtitleCues()` + `Subs.at()` feed the overlay. **Image** subtitles (PGS, VobSub, DVB)
+  are still burned in by the server (transcode).
 - Fallback chain on MediaPlayer error or no position progress for 10 s while not paused:
   direct → hls → http → error screen ("OK = réessayer" restarts the chain). Each step at most once per chain.
   `Plex.js` remembers in memory if hls failed this run and then starts transcodes with http directly.
@@ -246,8 +253,8 @@ Facts from the first run on the Freebox Player (2026-12-17, firmware with Qt 5.1
 - Track label: language (`displayTitle` or `languageTag`), codec and channels for audio, "forcé" when `forced`.
 - Applying: `Plex.selectStreams(part.id, audioID, subtitleID)` → restart playback at the current absolute
   position through the same restart path as a transcode seek (stopTranscode old session, new `playback()`).
-  `canDirectPlay` decides direct vs transcode (a subtitle or a non-first audio track forces a transcode,
-  subtitles burned in). Show the text "Changement de piste…" until playing again. Failure → error text,
+  `canDirectPlay` decides direct vs transcode (a non-first audio track or an image subtitle forces a transcode,
+  image subtitles burned in; text subtitles are drawn by the app). Show the text "Changement de piste…" until playing again. Failure → error text,
   previous choice restored server-side.
 - The panel never stays open on its own: OK applies and closes it.
 

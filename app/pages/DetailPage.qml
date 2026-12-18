@@ -104,7 +104,8 @@ FocusScope {
         if (off) buttonModel.append({ act: "resume", label: "Reprendre à " + clock(off) });
         buttonModel.append({ act: "start", label: off ? "Lire depuis le début" : "Lire" });
         if (a) buttonModel.append({ act: "audio", label: "Audio : " + trackName(a) });
-        if (streams(3).length) buttonModel.append({ act: "subs", label: "Sous-titres : " + (s ? trackName(s) : "Aucun") });
+        // Also with no subtitle at all: the picker leads to the online search.
+        if (part.id) buttonModel.append({ act: "subs", label: "Sous-titres : " + (s ? trackName(s) : "Aucun") });
         if (item.type === "episode" && item.grandparentRatingKey) buttonModel.append({ act: "show", label: "Saisons et épisodes" });
         if (DiskRef.get() && DiskRef.get().available && part.key)
             buttonModel.append({ act: "download", label: DiskRef.get().label(dlState, Number(part.size) || 0) });
@@ -119,6 +120,7 @@ FocusScope {
             if (list[i].selected) cur = pickModel.count;
             pickModel.append({ sid: String(list[i].id), label: trackName(list[i]) });
         }
+        if (kind === "subs") pickModel.append({ sid: "search", label: "Rechercher des sous-titres…" });
         picker = kind;
         pickList.currentIndex = cur;
         pickList.forceActiveFocus();
@@ -127,6 +129,15 @@ FocusScope {
     function closePicker() {
         picker = "";
         buttons.forceActiveFocus();
+    }
+
+    // SubtitleSearch: m = the item reloaded, its new subtitle already selected on the server.
+    function subsAdded(m) {
+        item = m;
+        Plex.rememberTracks(m);
+        message = "";
+        retry = null;
+        refresh();
     }
 
     function choose(kind, sid) {
@@ -282,7 +293,10 @@ FocusScope {
             delegate: rowDelegate
             // Back closes the popup only; accepting the key keeps PageStack from popping the page.
             Keys.onPressed: {
-                if (event.key === Qt.Key_Return)
+                if (event.key === Qt.Key_Return && pickModel.get(currentIndex).sid === "search") {
+                    closePicker();   // first: the search panel gives the focus back to what had it when it opened
+                    subSearch.open(item);
+                } else if (event.key === Qt.Key_Return)
                     choose(picker, pickModel.get(currentIndex).sid);
                 else if (event.key === Qt.Key_Back || event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace)
                     closePicker();
@@ -291,6 +305,12 @@ FocusScope {
                 event.accepted = true;
             }
         }
+    }
+
+    SubtitleSearch {
+        id: subSearch
+        anchors.fill: parent
+        onDone: page.subsAdded(item)
     }
 
     ItemMenu {

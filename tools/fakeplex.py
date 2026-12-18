@@ -305,6 +305,25 @@ DIRECTORIES = [dict(key="1", type="movie", title="Films", agent="tv.plex.agents.
                dict(key="3", type="artist", title="Musique", agent="tv.plex.agents.music")]
 PARTS = {p["id"]: p for it in ITEMS.values() for m in it.get("Media", []) for p in m["Part"]}
 
+# ---- text subtitles drawn by the app (app/plex/Subs.js), begin ----
+# Episodes of SHOW: an embedded SRT (fre, no key) and an external SRT sidecar (eng, key /library/streams/<id>).
+SUB_CUES = [(1000, 4000, "<i>Bonjour</i> &amp; bienvenue à l'écluse"), (5000, 8000, "{\\an8}Deuxième réplique")]
+for _rk in CHILDREN["2101"] + CHILDREN["2102"]:
+    _st = PARTS[int(_rk)]["Stream"]
+    _st.append(dict(id=int(_rk) * 10 + 7, streamType=3, index=len(_st), codec="srt", languageCode="fre",
+                    displayTitle="Français (SRT)"))
+    _st.append(dict(id=int(_rk) * 10 + 8, key=f"/library/streams/{int(_rk) * 10 + 8}", streamType=3, codec="srt",
+                    languageCode="eng", displayTitle="Anglais (SRT externe)"))
+
+
+def sub_text(vtt, lang):
+    """SUB_CUES as WebVTT, or as SRT with a BOM and CRLF; each line ends with the stream language."""
+    def ts(ms):
+        return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02}{'.' if vtt else ','}{ms % 1000:03}"
+    blocks = "\n".join(f"{i}\n{ts(s)} --> {ts(e)}\n{t} ({lang})\n" for i, (s, e, t) in enumerate(SUB_CUES, 1))
+    return "WEBVTT\n\n" + blocks if vtt else "\ufeff" + blocks.replace("\n", "\r\n")
+# ---- text subtitles drawn by the app, end ----
+
 
 def leaves(rk):
     """Episodes under a show/season; a movie or an episode is its own leaf."""
@@ -613,6 +632,69 @@ class Handler(BaseHTTPRequestHandler):
                                      directPlayDecisionCode=1000 if direct else 3000, transcodeDecisionCode=1001))
         if p in ("/video/:/transcode/universal/stop", "/video/:/transcode/universal/ping"):
             return self.send(200)
+        # ---- text subtitles drawn by the app (app/plex/Subs.js), begin ----
+        if m := re.fullmatch(r"/library/streams/(\d+)(?:\.\w+)?", p):
+            with LOCK:
+                s = next((s for part in PARTS.values() for s in part["Stream"] if str(s["id"]) == m[1]), None)
+            if not s:
+                return self.send(404, {"error": "Not Found"})
+            if not s.get("key"):
+                return self.send(501, {"error": "Not a sidecar subtitle"})  # embedded streams, as on a real PMS
+            # Without encoding=utf-8 the file keeps its own charset (cp1252 here, so no BOM).
+            text = sub_text(False, s["languageCode"])
+            return self.send(200, text.encode() if q.get("encoding") == "utf-8" else text.lstrip("\ufeff").encode("cp1252"),
+                             "application/x-subrip")
+        if p in ("/subtitles/:/transcode/universal/start", "/video/:/transcode/universal/subtitles"):
+            # The selected subtitle of the part (stored by PUT /library/parts), SRT from start, WebVTT from subtitles.
+            m = re.fullmatch(r"/library/metadata/(\d+)", q.get("path", ""))
+            part = PARTS.get(int(m[1])) if m else None
+            s = next((s for s in part["Stream"] if s["streamType"] == 3 and s.get("selected")), None) if part else None
+            if not q.get("session") or not s:
+                return self.send(400, {"error": "Bad Request"})
+            vtt = p.startswith("/video/")
+            return self.send(200, sub_text(vtt, s["languageCode"]).encode(), "text/vtt" if vtt else "application/x-subrip")
+        # ---- text subtitles drawn by the app, end ----
+        # ---- online subtitle search (app/plex/SubtitleSearch.js), begin ----
+        # GET: fixed fr/en results (2-letter language, a 3-letter one answers 500 like the real PMS). PUT key=…: the
+        # chosen result becomes an external subtitle stream 1 s later (the real PMS answers before the file is there).
+        if m := re.fullmatch(r"/library/metadata/(\d+)/subtitles", p):
+            it = ITEMS.get(m[1])
+            if not it or "Media" not in it:
+                return self.send(404, {"error": "Not Found"})
+            rk, name = int(m[1]), it.get("grandparentTitle", it["title"]).replace(" ", ".")
+
+            def found(lang):
+                code, label, base = {"fr": ("fre", "Français", 0), "en": ("eng", "English", 4)}[lang]
+                return [dict(id=8000000 + rk * 10 + base + n, key=f"/library/streams/{8000000 + rk * 10 + base + n}",
+                             streamType=3, codec="srt", languageCode=code, language=label, displayTitle=f"{label} (SRT)",
+                             title=f"{name}.{rel}", providerTitle="OpenSubtitles", score=str(score),
+                             hearingImpaired=hi, forced=False, perfectMatch=n == 0, sourceKey=f"fake-{lang}-{n}")
+                        for n, (rel, score, hi) in enumerate([("1080p.WEB.H264-NOTGROUP", 812, False),
+                                                              ("720p.HDTV.x264-SDH", 455, True),
+                                                              ("FRENCH.WEBRip.x264-FAKE", 978, False),
+                                                              ("DVDRip.XviD", 37, False)])]
+            if cmd == "GET":
+                lang = q.get("language", "")
+                if len(lang) != 2:
+                    return self.send(500, {"error": "bad language"})
+                res = found(lang) if lang in ("fr", "en") else []
+                return self.send(200, mc(size=len(res), **({"Stream": res} if res else {})))
+            if cmd == "PUT":
+                r = next((r for r in found("fr") + found("en") if r["key"] == q.get("key")), None)
+                if not r:
+                    return self.send(400, {"error": "Bad Request"})
+                part = it["Media"][0]["Part"][0]
+
+                def install():
+                    with LOCK:
+                        sid = 9000000 + rk * 100 + len(part["Stream"])
+                        part["Stream"].append(dict(
+                            id=sid, key=f"/library/streams/{sid}", streamType=3, index=len(part["Stream"]), codec="srt",
+                            languageCode=r["languageCode"], language=r["language"], title=r["title"],
+                            displayTitle=f"{LANG[r['languageCode']]} (SRT externe)", hearingImpaired=r["hearingImpaired"]))
+                threading.Timer(1.0, install).start()
+                return self.send(200)
+        # ---- online subtitle search, end ----
         self.send(404, {"error": "Not Found"})
 
     def pin(self, pin_id):

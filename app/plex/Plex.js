@@ -1,9 +1,13 @@
 .pragma library
+.import "Subs.js" as Subs
 // All Plex HTTP for PerfPlay. API contract: docs/architecture.md; endpoints: docs/plex-api.md.
 
 var BROWSE_MS = 10000, PROBE_MS = 4000;
+var SUBS_MS = 120000;   // an embedded subtitle is extracted by the server, which reads the whole file first
 var DIRECT_CONTAINERS = ["mkv", "mp4", "mov", "ts", "mpegts", "avi"];
 var DIRECT_AUDIO = ["aac", "ac3", "eac3", "mp3", "flac", "vorbis"];
+// Subtitle codecs the app draws itself (Subs.js); image ones (pgs, vobsub, dvb...) stay burned by the server.
+var TEXT_SUBS = ["srt", "subrip", "ass", "ssa", "webvtt", "vtt", "mov_text", "tx3g", "text", "smi", "sami"];
 
 var cfg = {};
 var clientId = "", userToken = "", server = null, profile = "";
@@ -50,7 +54,8 @@ function httpError(status) {
     return "Erreur du serveur Plex (code " + status + ").";
 }
 
-function request(method, url, token, timeoutMs, cb, platform) {
+// raw: the body is handed over as text (subtitle files) instead of being parsed as JSON.
+function request(method, url, token, timeoutMs, cb, platform, raw) {
     var xhr = new XMLHttpRequest(), done = false, timer = null;
     function cancel() {
         done = true;
@@ -73,7 +78,7 @@ function request(method, url, token, timeoutMs, cb, platform) {
         if (xhr.status < 200 || xhr.status >= 300) return finish(httpError(xhr.status));
         var body = null;
         try {
-            body = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+            body = raw ? xhr.responseText : xhr.responseText ? JSON.parse(xhr.responseText) : null;
         } catch (e) {
             return finish("Réponse invalide du serveur.");
         }
@@ -82,7 +87,7 @@ function request(method, url, token, timeoutMs, cb, platform) {
     try {
         xhr.open(method, url);
         var h = clientParams(platform);
-        h.Accept = "application/json";
+        h.Accept = raw ? "*/*" : "application/json";
         if (token) h["X-Plex-Token"] = token;
         for (var k in h) xhr.setRequestHeader(k, h[k]);
         pending.push(abort);
@@ -423,7 +428,8 @@ function selectedStream(part, type) {
 }
 
 // anyNetwork: ignore the relay rule (the offline copy on the Freebox disk does not go through the Plex relay).
-function canDirectPlay(item, anyNetwork) {
+// clientSubs: the app draws text subtitles itself, so only an image subtitle still forces a transcode (burn).
+function canDirectPlay(item, anyNetwork, clientSubs) {
     var m = firstMedia(item), p = firstPart(item);
     if (!p || !p.key || (server && server.relay && !anyNetwork)) return false;
     if (DIRECT_CONTAINERS.indexOf(String(m.container || p.container).toLowerCase()) < 0) return false;
@@ -444,7 +450,7 @@ function canDirectPlay(item, anyNetwork) {
     var dtsCore = (acodec === "dca" || acodec === "dts") && !/hd|ma|hra|x/i.test((a && a.profile) || "");
     if (DIRECT_AUDIO.indexOf(acodec) < 0 && !dtsCore) return false;
 
-    return !selectedStream(p, 3);
+    return !selectedStream(p, 3) || !!(clientSubs && textSubtitle(item));
 }
 
 function profileExtra(protocol) {
@@ -460,7 +466,7 @@ function profileExtra(protocol) {
 function playback(item, opts) {
     opts = opts || {};
     var cap = opts.maxVideoBitrate || 0;   // kb/s quality cap chosen in the player, 0 = original
-    var direct = !cap && canDirectPlay(item), p = firstPart(item);
+    var direct = !cap && canDirectPlay(item, false, opts.clientSubs), p = firstPart(item);
     var protocol = opts.protocol || (direct ? "direct" : "hls");
     if (protocol === "direct" && !direct) protocol = "hls";
     if (protocol === "hls" && hlsBroken) protocol = "http";
@@ -474,7 +480,8 @@ function playback(item, opts) {
         directPlay: isDirect ? 1 : 0, hasMDE: isDirect ? 1 : undefined, directStream: cap ? 0 : 1, directStreamAudio: 1,
         fastSeek: 1, copyts: 1, videoResolution: relay || (cap && cap < 8000) ? "1280x720" : "1920x1080", videoQuality: 100,
         maxVideoBitrate: relay ? Math.min(cap || 2000, 2000) : cap || undefined, location: relay ? "wan" : "lan",
-        subtitles: selectedStream(p, 3) ? "burn" : "none", subtitleSize: 100, audioBoost: 100,
+        subtitles: selectedStream(p, 3) && !(opts.clientSubs && textSubtitle(item)) ? "burn" : "none",
+        subtitleSize: 100, audioBoost: 100,
         offset: Math.floor(res.offsetMs / 1000), mediaBufferSize: 102400, autoAdjustQuality: 0,
         session: res.session, "X-Plex-Session-Identifier": res.session,
         "X-Plex-Client-Profile-Name": "Generic", "X-Plex-Client-Profile-Extra": profileExtra(protocol),
@@ -499,6 +506,69 @@ function playback(item, opts) {
         res.url = server.uri + "/video/:/transcode/universal/start." + (protocol === "hls" ? "m3u8" : "mkv") + "?" + q;
     }
     return res;
+}
+
+// Selected subtitle Stream when it is text the app can draw (Subs.js), else null (none, or an image format).
+function textSubtitle(item) {
+    var s = selectedStream(firstPart(item), 3);
+    return s && TEXT_SUBS.indexOf(String(s.codec || "").toLowerCase()) >= 0 ? s : null;
+}
+
+// cb(err, cues): cues of Subs.parse() for the selected text subtitle (docs/plex-api.md §6g). Sources are tried in
+// order until one gives a cue; each try logs one line (never the text or the token) so the box logs show what works.
+var cueCache = {}, cueKeys = [];   // stream -> cues, last 4: an embedded track takes the server a while to extract
+function subtitleCues(item, cb) {
+    var st = textSubtitle(item), ck = st && server ? server.machineIdentifier + "|" + st.id + "|" + (st.key || "") : "";
+    if (ck && cueCache[ck]) return cb(null, cueCache[ck]);
+    fetchCues(item, function (err, list) {
+        if (!err && list && list.length && ck) {
+            cueCache[ck] = list;
+            cueKeys.push(ck);
+            if (cueKeys.length > 4) delete cueCache[cueKeys.shift()];
+        }
+        cb(err, list);
+    });
+}
+
+function fetchCues(item, cb) {
+    var s = textSubtitle(item), tries = [];
+    if (!s || !item.ratingKey || !server || !server.uri) return cb("Aucun sous-titre texte sélectionné.");
+    var codec = String(s.codec).toLowerCase(), session = s.key ? "" : uuid();
+    if (s.key) {
+        // Sidecar file, in UTF-8 like plex-for-kodi asks; the server converts SAMI to SRT.
+        var q = qs({ encoding: "utf-8", format: codec === "smi" || codec === "sami" ? "srt" : undefined });
+        tries.push(["sidecar", server.uri + s.key + "?" + q, BROWSE_MS], ["sidecar-raw", server.uri + s.key, BROWSE_MS]);
+    } else {
+        // Embedded track: the server extracts it as an SRT sidecar, as the Plex for LG app asks on direct play.
+        var params = {
+            path: "/library/metadata/" + item.ratingKey, mediaIndex: 0, partIndex: 0, protocol: "http",
+            directPlay: 1, directStream: 1, directStreamAudio: 1, hasMDE: 1, fastSeek: 1, copyts: 1,
+            subtitles: "sidecar", advancedSubtitles: "text", subtitleSize: 100, location: server.relay ? "wan" : "lan",
+            session: session, "X-Plex-Session-Identifier": session, "X-Plex-Client-Profile-Name": "Generic",
+            // Video transcode target only (Generic has none), plus the SRT subtitle target.
+            "X-Plex-Client-Profile-Extra": profileExtra("http").split("+")[0]
+                + "+add-transcode-target(type=subtitleProfile&context=all&protocol=http&container=srt&subtitleCodec=srt)",
+            "X-Plex-Token": server.token
+        }, client = clientParams("Generic");
+        for (var k in client) params[k] = client[k];
+        var eq = qs(params);
+        tries.push(["embedded", server.uri + "/subtitles/:/transcode/universal/start?" + eq, SUBS_MS],
+                   ["embedded-universal", server.uri + "/video/:/transcode/universal/subtitles?" + eq, SUBS_MS]);
+    }
+    function done(err, cues) {
+        if (session) stopTranscode(session);
+        cb(err, cues);
+    }
+    function next(lastErr) {
+        var t = tries.shift();
+        if (!t) return done(lastErr || "Sous-titres illisibles.");
+        request("GET", t[1], server.token, t[2], function (err, body, status) {
+            var cues = err ? [] : Subs.parse(body, codec);
+            console.log("Subs:", codec, t[0], "HTTP", status === undefined ? "timeout" : status, "->", cues.length, "cues");
+            if (cues.length) done(null, cues); else next(err);
+        }, session ? "Generic" : undefined, true);
+    }
+    next(null);
 }
 
 // Offline copies: the tag goes in the folder name, so a copy is only linked back on the server it came from.
