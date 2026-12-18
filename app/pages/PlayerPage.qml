@@ -631,12 +631,14 @@ FocusScope {
         } else if (k === Qt.Key_Menu || k === Qt.Key_Info || k === Qt.Key_T)
             openMenu();
         else if (k === Qt.Key_Down && canEpisodes && osdTimer.running && !event.isAutoRepeat)
-            openEpisodes();   // held Down (auto-repeat) still rewinds
+            openEpisodes();
+        else if (k === Qt.Key_Up || k === Qt.Key_Down)
+            showOsd();   // arrows only show the timeline: a 1 min jump there looked like random skips
         else if (k === Qt.Key_Left || k === Qt.Key_Right)
             seekBy((k === Qt.Key_Right ? 1 : -1) * holdStep(k, event.isAutoRepeat));
-        else if (k === Qt.Key_Up || k === Qt.Key_AudioForward || k === Qt.Key_Forward || k === Qt.Key_MediaNext)
+        else if (k === Qt.Key_AudioForward || k === Qt.Key_Forward || k === Qt.Key_MediaNext)
             seekBy(60000);
-        else if (k === Qt.Key_Down || k === Qt.Key_AudioRewind || k === Qt.Key_MediaPrevious)
+        else if (k === Qt.Key_AudioRewind || k === Qt.Key_MediaPrevious)
             seekBy(-60000);
         else if (k === Qt.Key_MediaPlay) {
             player.play();

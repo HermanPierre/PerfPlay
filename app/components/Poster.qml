@@ -45,18 +45,9 @@ Rectangle {
         color: "#E5A00D"
     }
 
-    Rectangle {   // watched badge
+    Tick {   // watched badge
         visible: root.watched
         anchors { top: parent.top; right: parent.right; margins: 6 }
-        width: 26
-        height: 26
-        radius: 13
-        color: "#2BA84A"
-        Image {
-            anchors.centerIn: parent
-            source: "../images/check.png"
-            smooth: false
-        }
     }
 
     // Drawn over the image (a parent's own border is hidden by its children); fixed image size = no re-layout on focus.

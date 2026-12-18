@@ -270,6 +270,10 @@ FocusScope {
                 textFormat: Text.PlainText   // track names come from the file's tags
                 color: parent.hot ? "#101014" : "white"
             }
+            Tick {   // the copy is on the Freebox (model.act: picker rows have no such role)
+                visible: model.act === "download" && page.dlState === "ready"
+                anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
+            }
         }
     }
 

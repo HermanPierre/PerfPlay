@@ -219,6 +219,10 @@ Item {
                     text: modelData.label; font.pixelSize: 24; elide: Text.ElideRight
                     color: parent.hot ? "#101014" : "white"
                 }
+                Tick {   // the copy is on the Freebox
+                    visible: index === root.dlAt && root.dlState === "ready"
+                    anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                }
             }
         }
 
