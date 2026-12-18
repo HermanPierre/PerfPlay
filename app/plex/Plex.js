@@ -555,6 +555,14 @@ function decisionText(item, c) {
     return out.join(" · ");
 }
 
+// "Vidéo HEVC 1080p · Audio AC3 Français": the item's first video and first audio (the track a file plays as it is).
+function streamsText(item) {
+    var p = firstPart(item), v = streamsOf(p, 1)[0], a = streamsOf(p, 2)[0], out = [];
+    if (v && v.codec) out.push("Vidéo " + codecName(v.codec) + (v.height ? " " + v.height + "p" : ""));
+    if (a && a.codec) out.push("Audio " + codecName(a.codec) + (a.language ? " " + a.language : ""));
+    return out.join(" · ");
+}
+
 // Absolute ms Plex has converted (Tautulli's formula): maxOffsetAvailable is absolute seconds; progress is a percentage
 // of the duration counted from the session's start offset (the fallback: maxOffsetAvailable can be 0 on http sessions).
 function convertedMs(ts, offsetMs, durationMs) {

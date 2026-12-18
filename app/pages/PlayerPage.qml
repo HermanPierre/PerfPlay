@@ -52,6 +52,7 @@ FocusScope {
     property int upCount: 5
     property real convertedMs: 0    // transcode: absolute ms Plex has converted, polled only while the OSD shows
     property string details: ""     // transcode: Plex's decision (Plex.decisionText), "" until it answers
+    property string localInfo: ""   // Freebox copy: what the file holds (localText)
     property var cues: []           // app-drawn text subtitle of the selected track, [] = none (or the server burns it)
     property bool drawSubs: false   // the app draws the selected text subtitle (cues loaded or loading): no burn-in
     property string localDir: ""    // bare file from Téléchargements: its folder, for the subtitles kept with it (Disk.subs)
@@ -110,6 +111,7 @@ FocusScope {
             : Plex.playback(item, { offsetMs: ms, maxVideoBitrate: maxKbps, clientSubs: subs, id: playId,
                 protocol: protocol || (!maxKbps && Plex.canDirectPlay(item, false, subs) ? "direct" : "http") });
         if (local) console.log("Player: local candidate", localAt);
+        localInfo = local ? localText() : "";
         p = r && r.url ? r : null;
         if (!p) {
             resumeMs = ms;
@@ -405,6 +407,16 @@ FocusScope {
 
     // A direct-play seek that never lands (measured: a resume on a Freebox copy started at 0 with the OSD time frozen on the
     // target): send it again once, then give up: a linked copy resumes from Plex at that time, a bare file shows where it is.
+    // OSD line under "Fichier local": a converted copy holds what Plex.convert asks for (H.264, 1920x1080 at most; a compatible video is copied as is),
+    // an original copy the item's own streams.
+    function localText() {
+        var d = DiskRef.get(), path = linked ? Plex.downloadPath(item.ratingKey) : localDir;
+        var ci = d && path ? d.convInfo(d.bare(path)) : null;
+        if (ci) return "Copie convertie · Vidéo H.264, 1080p max" + (ci.lang ? " · Audio " + ci.lang : "");
+        var t = linked ? Plex.streamsText(item) : "";
+        return "Originale" + (t ? " · " + t : "");
+    }
+
     function seekStuck() {
         if (!alive || !p || pendingSeek < 0)
             return;
@@ -919,13 +931,14 @@ FocusScope {
                 font.pixelSize: 24
                 text: !page.p ? "" : page.local ? "Fichier local" : !page.transcode ? "Direct" : "Transcodage"
             }
-            Text {   // transcode: the quality chosen in the menu, then what Plex does with the video and audio
-                visible: page.transcode
+            Text {   // transcode: the quality chosen in the menu, then what Plex does with the video and audio; Freebox copy: its content
+                visible: page.transcode || page.local
                 anchors.right: parent.right
                 color: "#B0B0B8"
                 font.pixelSize: 16
                 textFormat: Text.PlainText
-                text: (page.qualities.filter(function (q) { return q.id === page.maxKbps; })[0] || page.qualities[0]).label
+                text: page.local ? page.localInfo
+                    : (page.qualities.filter(function (q) { return q.id === page.maxKbps; })[0] || page.qualities[0]).label
                     + (page.details ? " · " + page.details : "")
             }
         }

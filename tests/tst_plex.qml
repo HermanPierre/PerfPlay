@@ -224,6 +224,7 @@ TestCase {
         hi10.Media[0].Part[0].Stream[4].selected = true;
         compare(Plex.canDirectPlay(hi10, true, true, true), false, "converted copy, PGS needs a burn");
         compare(Plex.boxCanPlay(meta("1003"), true), true, "subtitles do not count");
+        compare(Plex.streamsText(meta("1003")), "Vidéo H.264 720p · Audio AAC Français", "Fichier local OSD line");
 
         // The same rules, as the reasons the Téléchargements info box shows.
         compare(Plex.boxIssues(meta("1001"), true).length, 0);
