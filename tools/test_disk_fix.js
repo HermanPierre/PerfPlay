@@ -52,7 +52,7 @@ assert.strictEqual(space("/Ailleurs/PerfPlay", [internal, usb]), 1, "no match ke
 
 // DownloadsPage.resolve(): a Plex Home profile never gets a bare file; an account without profiles keeps it.
 function resolve(profile, row, meta) {
-    var out = "pending", ctx = load("app/pages/DownloadsPage.qml", ["resolve"], vm.createContext({ Plex: {
+    var out = "pending", ctx = load("app/pages/DownloadsPage.qml", ["resolve"], vm.createContext({ offline: false, Plex: {
         state: function () { return { profile: profile }; },
         metadata: function (k, cb) { meta === "refused" ? cb("Accès refusé : reconnectez-vous à Plex.") : cb(null, { ratingKey: k, title: "M" }); },
         findEpisode: function (n, cb) { cb(null, ""); }

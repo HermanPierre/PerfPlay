@@ -14,6 +14,9 @@ FocusScope {
     property var confirm: null      // copy of the row waiting for "OK = supprimer"
     property bool opening: false    // a second OK before PlayerPage shows up would push a second player
     property var details: null      // yellow-key box of the highlighted copy: {conv, lang, why: [..], null while asking Plex}
+    // Opened from a "Plex unreachable" screen: copies play as bare files without asking Plex, no thumbnail (no ratingKey,
+    // so no request to a server that does not answer), no deletion (nothing can check what the profile may see).
+    property bool offline: false
 
     anchors.fill: parent
     Component.onCompleted: load()
@@ -31,7 +34,7 @@ FocusScope {
             if (err) { rows.clear(); self.message = "Erreur : " + err + "\nOK = réessayer"; return; }   // no stale row under the message: OK retries
             var i = list.currentIndex;
             rows.clear();
-            items.forEach(function (x) { rows.append(x); });
+            items.forEach(function (x) { if (self.offline) x.ratingKey = ""; rows.append(x); });
             list.currentIndex = Math.min(Math.max(i, 0), rows.count - 1);
             self.downloading = items.some(function (x) { return x.info !== "" && x.info.indexOf("Erreur") !== 0; });
             self.message = items.length ? "" : "Aucun téléchargement.\nTouche verte sur un film ou un épisode : « Télécharger sur la Freebox ».";
@@ -43,6 +46,7 @@ FocusScope {
     // file, except under a Plex Home profile: the disk is shared and only the server knows what this profile may see.
     // shortcut: no admin flag is saved, so the admin profile also needs the server here; save it from ProfilePage if that matters.
     function resolve(x, cb) {
+        if (offline) return cb({ title: x.name, type: "local" });
         var bare = Plex.state().profile ? null : { title: x.name, type: "local" };
         var open = function (key) {
             if (!key) return cb(bare);
@@ -63,7 +67,7 @@ FocusScope {
                 if (!self.alive) return;
                 self.opening = false;
                 self.message = err ? "Erreur : " + err : "";
-                if (!err) self.stack.push("pages/PlayerPage.qml", { item: it, localUrls: urls });
+                if (!err) self.stack.push("pages/PlayerPage.qml", { item: it, localUrls: urls, localDir: path });
             });
         });
     }
@@ -116,12 +120,13 @@ FocusScope {
 
     Keys.onPressed: {
         var k = event.key;
+        console.log("Downloads key", k);   // temporary: which code the box sends for the yellow key
         if (details) {   // any key closes it
             details = null;
             event.accepted = true;
             return;
         }
-        if ((k === Qt.Key_Info || k === Qt.Key_I) && !confirm && rows.count && list.currentIndex >= 0) {
+        if ((k === Qt.Key_Info || k === Qt.Key_Help || k === Qt.Key_I) && !confirm && rows.count && list.currentIndex >= 0) {
             var c = rows.get(list.currentIndex);
             showDetails({ name: c.name, ratingKey: c.ratingKey });
             event.accepted = true;
@@ -132,7 +137,7 @@ FocusScope {
             else if (k === Qt.Key_Back || k === Qt.Key_Escape || k === Qt.Key_Backspace || k === Qt.Key_Menu) confirm = null;
             else return;
             event.accepted = true;
-        } else if ((k === Qt.Key_Menu || k === Qt.Key_M) && rows.count && list.currentIndex >= 0) {
+        } else if (!offline && (k === Qt.Key_Menu || k === Qt.Key_M) && rows.count && list.currentIndex >= 0) {
             var r = rows.get(list.currentIndex);   // copied: rows.clear() in the 5 s refresh empties a rows.get() proxy
             confirm = { name: r.name, path: r.path, tag: r.tag, taskId: r.taskId, ratingKey: r.ratingKey };
             event.accepted = true;
@@ -152,7 +157,7 @@ FocusScope {
 
     Text {
         x: 60; y: 36
-        text: "Téléchargements"
+        text: page.offline ? "Téléchargements — mode hors ligne" : "Téléchargements"
         color: "white"; font.pixelSize: 40; font.bold: true
     }
     Text {
@@ -162,7 +167,8 @@ FocusScope {
     }
     KeyHint {
         anchors { right: parent.right; rightMargin: 60; top: parent.top; topMargin: 48 }
-        keys: [{ key: "ok", text: "lire" }, { key: "yellow", text: "infos" }, { key: "green", text: "supprimer" }, { key: "back", text: "retour" }]
+        keys: page.offline ? [{ key: "ok", text: "lire" }, { key: "yellow", text: "infos" }, { key: "back", text: "retour" }]
+                           : [{ key: "ok", text: "lire" }, { key: "yellow", text: "infos" }, { key: "green", text: "supprimer" }, { key: "back", text: "retour" }]
     }
 
     ListView {

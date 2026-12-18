@@ -1,6 +1,7 @@
 import QtQuick 2.7
 import "../components"
 import "../plex/Plex.js" as Plex
+import "../plex/DiskRef.js" as DiskRef
 
 // PIN login (plex.tv/link), then server choice and connection.
 FocusScope {
@@ -20,6 +21,8 @@ FocusScope {
     property var retry
     property bool canPickOther: false
     property string preferServer: ""   // machineIdentifier to reconnect to without asking (profile switch)
+    property bool offline: false   // error because plex.tv or the server cannot be reached: offer the Freebox copies
+    property int failSel: 0        // offline buttons: 0 Réessayer, 1 the Freebox copies
 
     function guard(fn) {
         var s = ++step;
@@ -40,7 +43,10 @@ FocusScope {
         retry = again;
         canPickOther = !!other;
         message = msg;
-        hint = [{ key: "ok", text: "réessayer" }].concat(other ? [{ key: "back", text: "autre serveur" }] : [],
+        // Not on a refusal: the disk is shared and a restricted profile must not reach the others' copies while Plex answers.
+        offline = /injoignable|ne répond pas|joindre le serveur|code 5\d\d/.test(msg) && !!DiskRef.get() && DiskRef.get().available;
+        failSel = 0;
+        hint = (offline ? [] : [{ key: "ok", text: "réessayer" }]).concat(other ? [{ key: "back", text: "autre serveur" }] : [],
             Plex.state().userToken ? [{ key: "green", text: "changer de compte" }] : []);
         phase = "error";
     }
@@ -137,6 +143,10 @@ FocusScope {
             list.incrementCurrentIndex();
         else if (phase === "list" && ok)
             connectTo(list.currentIndex);
+        else if (phase === "error" && offline && (k === Qt.Key_Up || k === Qt.Key_Down))
+            failSel = k === Qt.Key_Down ? 1 : 0;
+        else if (phase === "error" && ok && offline && failSel)
+            stack.push("pages/DownloadsPage.qml", { offline: true });
         else if (phase === "error" && ok)
             retry();
         else if (phase === "error" && canPickOther && (k === Qt.Key_Back || k === Qt.Key_Escape || k === Qt.Key_Backspace))
@@ -204,6 +214,26 @@ FocusScope {
                     font.pixelSize: 30
                     elide: Text.ElideRight
                     horizontalAlignment: Text.AlignHCenter
+                }
+            }
+        }
+
+        // Plex unreachable: retry, or the copies on the Freebox disk (DownloadsPage offline: bare files, no Plex request).
+        Column {
+            visible: phase === "error" && offline
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: 16
+            Repeater {
+                model: ["Réessayer", "Voir les fichiers téléchargés sur la Freebox"]
+                Rectangle {
+                    width: 720; height: 72; radius: 6
+                    color: index === failSel ? "#E5A00D" : "#26262C"
+                    Text {
+                        anchors.centerIn: parent
+                        text: modelData
+                        color: index === failSel ? "black" : "white"
+                        font.pixelSize: 30
+                    }
                 }
             }
         }
