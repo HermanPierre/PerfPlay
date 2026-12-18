@@ -59,6 +59,16 @@ Application {
         s.clearTimeout = clearTimeout;
         s.save = store.save;
         Plex.init(s);
+        // Which Player runs the app decides what plays without Plex converting it (Plex.setPlayer). fbx.system is a box
+        // module: loaded at run time so the Mac and an older firmware keep the Révolution rules.
+        try {
+            var model = Qt.createQmlObject('import QtQuick 2.7; import fbx.system 1.0; QtObject { property string m: Device.model }',
+                                           stack, "Device").m;
+            console.log("Player model:", model);
+            Plex.setPlayer(model);
+        } catch (e) {
+            console.log("Player model: unknown (fbx.system unavailable), Révolution rules");
+        }
         // Every start with a token asks "Qui regarde ?" on a Plex Home account, even with no server saved yet (a switch
         // saves the profile's token before connecting): never reopen a profile on its own, it may be PIN-protected.
         // ProfilePage goes on to Home (or LoginPage without a server) when there is no Plex Home.

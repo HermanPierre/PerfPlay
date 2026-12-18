@@ -258,6 +258,28 @@ TestCase {
         initPlex(keep);
     }
 
+    function test_06e_player_models() {
+        function file(v) {
+            return { ratingKey: "1", Media: [{ container: "mkv", Part: [{ key: "/f", Stream: [v, { streamType: 2, codec: "eac3" }] }] }] };
+        }
+        var hevc4k = file({ streamType: 1, codec: "hevc", height: 2160, bitDepth: 10 });
+        var mpeg2 = file({ streamType: 1, codec: "mpeg2video", height: 576 });
+        var dv5 = file({ streamType: 1, codec: "hevc", height: 2160, DOVIPresent: true, DOVIBLCompatID: 0 });
+        var dv8 = file({ streamType: 1, codec: "hevc", height: 2160, DOVIPresent: true, DOVIBLCompatID: 1 });
+        Plex.setPlayer("fbx6hd");
+        compare(Plex.boxIssues(hevc4k, true).length, 2, "Révolution: no 4K, no HEVC");
+        verify(Plex.boxCanPlay(mpeg2, true));
+        Plex.setPlayer("fbx7hd-delta");
+        compare(Plex.boxIssues(hevc4k, true), [], "Devialet plays HEVC 4K 10-bit");
+        verify(!Plex.boxCanPlay(mpeg2, true), "old codecs left to Plex there");
+        verify(!Plex.boxCanPlay(dv5, true), "Dolby Vision 5 has no HDR10 layer");
+        verify(Plex.boxCanPlay(dv8, true));
+        verify(Plex.profileExtra("http").indexOf("videoCodec=h264,hevc,vp9") > 0);
+        Plex.markDirectBroken();
+        compare(Plex.boxIssues(hevc4k, true).length, 2, "after a refused direct play: Révolution rules");
+        Plex.setPlayer("");
+    }
+
     function test_06d_downloading_badge() {
         var keep = Plex.state(), tag = Plex.downloadTag("1004");
         Plex.setDownloading(tag, true);

@@ -6,6 +6,10 @@ var BROWSE_MS = 10000, PROBE_MS = 4000;
 var SUBS_MS = 120000;   // an embedded subtitle is extracted by the server, which reads the whole file first
 var DIRECT_CONTAINERS = ["mkv", "mp4", "mov", "ts", "mpegts", "avi"];
 var DIRECT_AUDIO = ["aac", "ac3", "eac3", "mp3", "flac", "vorbis"];
+// Player model, from fbx.system Device.model (main.qml). Révolution (fbx6hd, Atom CE4100): H.264 up to 1080p and level
+// 4.1, MPEG-2, VC-1, MPEG-4. Devialet / One (fbx7hd-delta, fbx7hd: Snapdragon 835, 4K HDR10): H.264 up to level 5.1,
+// HEVC and VP9 (10-bit too) up to 4K; the old codecs are left to Plex (not checked on that chip). Unknown: Révolution.
+var player4k = false;
 // Subtitle codecs the app draws itself (Subs.js); image ones (pgs, vobsub, dvb...) stay burned by the server.
 var TEXT_SUBS = ["srt", "subrip", "ass", "ssa", "webvtt", "vtt", "mov_text", "tx3g", "text", "smi", "sami"];
 
@@ -440,6 +444,14 @@ function selectedStream(part, type) {
 // What the Freebox Player cannot decode in this media (subtitles aside), [] = it plays it as is; else an offline copy
 // is converted by Plex first. Short French sentences, shown in the Téléchargements info box.
 // anyNetwork: ignore the relay rule (the offline copy on the Freebox disk does not go through the Plex relay).
+function setPlayer(model) { player4k = /^fbx7/.test(String(model || "")); }
+// A direct play the Player refused (QtMultimedia on the Devialet is unverified): Révolution rules until the app restarts,
+// so the fallback transcodes instead of copying the same HEVC again.
+function markDirectBroken() {
+    if (player4k) console.log("Plex: direct play failed, H.264 1080p rules from now on");
+    player4k = false;
+}
+
 function boxIssues(item, anyNetwork) {
     var m = firstMedia(item), p = firstPart(item), out = [], no = "La Freebox ne lit pas ";
     if (!p || !p.key) return ["Fichier introuvable sur le serveur."];
@@ -449,13 +461,15 @@ function boxIssues(item, anyNetwork) {
 
     var v = streamsOf(p, 1)[0] || {};
     var vcodec = String(v.codec || m.videoCodec).toLowerCase(), h = parseInt(v.height || m.height, 10) || 0;
-    if (h > 1080) out.push(no + "l'image en " + (h >= 2000 ? "4K" : h + "p") + ".");
+    if (h > (player4k ? 2160 : 1080)) out.push(no + "l'image en " + (h >= 2000 && h <= 2160 ? "4K" : h + "p") + ".");
     if (vcodec === "h264") {
         if ((parseInt(v.bitDepth, 10) || 8) > 8 || /10/.test(v.profile || "")) out.push(no + "la vidéo en 10 bits.");
-        if ((parseInt(v.level, 10) || 0) > 41) out.push(no + "la vidéo H.264 niveau " + (v.level / 10).toFixed(1) + ".");
-    } else if (["mpeg2video", "vc1", "mpeg4"].indexOf(vcodec) < 0) {
+        if ((parseInt(v.level, 10) || 0) > (player4k ? 51 : 41)) out.push(no + "la vidéo H.264 niveau " + (v.level / 10).toFixed(1) + ".");
+    } else if ((player4k ? ["hevc", "vp9"] : ["mpeg2video", "vc1", "mpeg4"]).indexOf(vcodec) < 0) {
         out.push(no + "la vidéo " + codecName(vcodec) + ".");
     }
+    // Dolby Vision without an HDR10 base layer (profile 5) shows wrong colours on an HDR10 Player: Plex tone-maps it.
+    if (player4k && v.DOVIPresent && !(+v.DOVIBLCompatID > 0)) out.push(no + "le Dolby Vision de ce fichier.");
 
     var a = selectedStream(p, 2);
     var acodec = String(a ? a.codec : m.audioCodec).toLowerCase(), dts = acodec === "dca" || acodec === "dts";
@@ -482,8 +496,9 @@ function profileExtra(protocol) {
     return [
         "add-transcode-target(type=videoProfile&context=streaming&protocol="
             + (protocol === "http" ? "http&container=mkv" : "hls&container=mpegts") + "&videoCodec=h264&audioCodec=aac,ac3)",
-        "add-direct-play-profile(type=videoProfile&container=mkv,mp4,mov,mpegts,avi&videoCodec=h264,mpeg2video,vc1,mpeg4&audioCodec=aac,ac3,eac3,mp3&subtitleCodec=*)",
-        "add-limitation(scope=videoCodec&scopeName=h264&type=upperBound&name=video.level&value=41&isRequired=true)",
+        "add-direct-play-profile(type=videoProfile&container=mkv,mp4,mov,mpegts,avi&videoCodec="
+            + (player4k ? "h264,hevc,vp9" : "h264,mpeg2video,vc1,mpeg4") + "&audioCodec=aac,ac3,eac3,mp3&subtitleCodec=*)",
+        "add-limitation(scope=videoCodec&scopeName=h264&type=upperBound&name=video.level&value=" + (player4k ? 51 : 41) + "&isRequired=true)",
         "add-limitation(scope=videoCodec&scopeName=h264&type=upperBound&name=video.bitDepth&value=8&isRequired=true)"
     ].join("+");
 }
@@ -505,7 +520,7 @@ function playback(item, opts) {
         path: "/library/metadata/" + item.ratingKey, mediaIndex: 0, partIndex: 0,
         protocol: protocol === "hls" ? "hls" : "http",
         directPlay: isDirect ? 1 : 0, hasMDE: isDirect ? 1 : undefined, directStream: cap ? 0 : 1, directStreamAudio: 1,
-        fastSeek: 1, copyts: 1, videoResolution: relay || (cap && cap < 8000) ? "1280x720" : "1920x1080", videoQuality: 100,
+        fastSeek: 1, copyts: 1, videoResolution: relay || (cap && cap < 8000) ? "1280x720" : cap || !player4k ? "1920x1080" : "3840x2160", videoQuality: 100,
         maxVideoBitrate: relay ? Math.min(cap || 2000, 2000) : cap || undefined, location: relay ? "wan" : "lan",
         subtitles: selectedStream(p, 3) && !(opts.clientSubs && textSubtitle(item)) ? "burn" : "none",
         subtitleSize: 100, audioBoost: 100,

@@ -264,6 +264,8 @@ FocusScope {
         var order = ["direct", "http", "hls"], from = p.protocol, i = order.indexOf(from);
         if (from === "hls")
             Plex.markHlsBroken();
+        if (from === "direct")
+            Plex.markDirectBroken();
         if (i < 0 || i === order.length - 1)
             return fail();
         switchText = "Changement de mode de lecture…";

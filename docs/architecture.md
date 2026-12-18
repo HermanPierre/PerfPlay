@@ -4,8 +4,8 @@ Plex client for Freebox Player (Révolution/Delta). QML on Qt 5 (5.15 on the box
 at `import QtQuick 2.7` / `import QtMultimedia 5.5` max like the official samples). ES5 JavaScript only
 (no let/const/arrow functions: the desktop and box engines differ). Read docs/freebox-player.md and
 docs/plex-api.md before writing code: they hold the verified facts (video API, remote keys, codecs, Plex endpoints).
-Only public modules: QtQuick, QtMultimedia, fbx.application, fbx.ui.*, fbx.async, fbx.web. Never fbx.media,
-fbx.os.*, fbx.wl, fbx.system (restricted, absent on desktop). No C++.
+Only public modules: QtQuick, QtMultimedia, fbx.application, fbx.ui.*, fbx.async, fbx.web, and fbx.system for
+`Device.model` only (main.qml, loaded at run time: absent on desktop). Never fbx.media, fbx.os.*, fbx.wl. No C++.
 
 ## Box facts that shape the design (from docs/freebox-player.md)
 - Video = QtMultimedia `MediaPlayer` + `VideoOutput`. **No audio/subtitle track selection on the box**:

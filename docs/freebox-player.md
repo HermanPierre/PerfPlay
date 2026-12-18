@@ -111,6 +111,16 @@ Free's own player OSD also handles `Key_Help` (toggle info panel) and `Key_Retur
 - **Max bitrate: UNVERIFIED.** The H.264 L4.1 High profile ceiling is 62.5 Mb/s (spec), and the Server-to-Player link is gigabit.
 - Existence proof: "P2f", a 3rd-party Plex client on the FreeStore since 2017, does DirectPlay plus transcoding ([freenews](https://www.freenews.fr/non-classe/on-a-teste-p2f-client-plex-freebox-revolution)).
 
+## 4b. Player Devialet (Freebox Delta) and Freebox One
+
+- **Model**: `fbx7hd-delta` from the Freebox OS player API ([FS#40136](https://dev.freebox.fr/bugs/task/40136)); the One is
+  `fbx7hd` (openHAB `PlayerManager.DeviceModel`). The app reads `Device.model` (fbx.system) and treats any `fbx7*` as 4K.
+- **SoC**: Qualcomm Snapdragon APQ8098 (835), 2 GB, **4K HDR10**, HDMI 2.0b ([Free user guide](https://assistance.cdn.scw.iliad.fr/Userguide_Freebox_Delta_Player_Devialet_9f5dd54f62.pdf)).
+  4K H.265 and VP9 files play since firmware 1.0.13 ([freenews 2020](https://www.freenews.fr/non-classe/tour-promesses-freebox-delta-18-mois)).
+- **Audio**: DTS decode + passthrough since 1.2.3; AC3/E-AC3/Atmos passthrough in the file explorer ([blog p=10822](https://dev.freebox.fr/blog?p=10822)).
+- **UNVERIFIED**: that QtMultimedia `MediaPlayer` reaches the HEVC/VP9 decoders (the facts above are Free's own player);
+  MPEG-2 / VC-1 / MPEG-4 support on that chip. The app sends those to Plex and falls back to H.264 1080p after a failed direct play.
+
 ## 5. Qt version and performance
 
 **Version history**: Qt 5.5 to 5.9 in Player 1.3.15 ([blog p=5388](https://dev.freebox.fr/blog/?p=5388), 2019). **Qt 5.15 since Player Révolution 1.3.29** ([blog p=10877](https://dev.freebox.fr/blog/?p=10877), 2022-10-17), confirmed by Free's rawoul ([plugin#7](https://github.com/fbx/freebox-qtcreator-plugin/issues/7)).
