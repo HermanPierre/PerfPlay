@@ -224,6 +224,7 @@ function switchUser(uuid, pin, cb) {
             if (status === 401 || status === 403 || status === 422) return cb("PIN");
             if (!err && !(body && body.authToken)) err = "Réponse invalide de plex.tv.";
             if (err) return cb(err);
+            abortAll();   // a connect() still running for the previous profile must not save its server token after this
             userToken = body.authToken;
             server = null;
             profile = body.title || body.username || "";

@@ -33,8 +33,9 @@ FocusScope {
                 return;
             users = res || [];
             var st = Plex.state();
-            // plex.tv failed: never reopen the last (maybe PIN-protected) profile, or a token with no server, on our own.
-            if (err && (st.profile || !st.server)) {
+            // plex.tv failed: never reopen the last (maybe PIN-protected) profile, a token with no server, or the account
+            // token when plex.tv did not answer (Plex Home may exist since). Only 400/404 means "no Plex Home" (LoginPage).
+            if (err && (st.profile || !st.server || !/introuvable|code 400/.test(String(err)))) {
                 failed = true;
                 offline = /injoignable|ne répond pas|joindre le serveur|code 5\d\d/.test(err) && !!DiskRef.get() && DiskRef.get().available;
                 return message = "Impossible de charger les profils.\n" + err;

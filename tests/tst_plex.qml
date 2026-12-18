@@ -580,7 +580,10 @@ TestCase {
         initPlex({ clientId: s.clientId, userToken: s.userToken, server: srv, profile: s.profile, plexTv: down });
         compare(gate(), "", "last profile");
         initPlex({ clientId: s.clientId, userToken: s.userToken, server: srv, profile: "", plexTv: down });
-        compare(gate(), "pages/HomePage.qml", "an account without profiles still starts offline");
+        compare(gate(), "pages/HomePage.qml", "plex.tv says 404 (no Plex Home): the account starts");
+        initPlex({ clientId: s.clientId, userToken: s.userToken, server: srv, profile: "", plexTv: base,
+                   setTimeout: function (fn) { fn(); return null; } });   // every request times out at once
+        compare(gate(), "", "plex.tv not answering: the saved account token does not open Home");
         initPlex({ clientId: s.clientId, userToken: s.userToken, server: srv, profile: "Ado", plexTv: base });
         compare(gate(), "", "plex.tv up: the saved PIN profile asks again");
         initPlex({ clientId: s.clientId, userToken: s.userToken, server: null, profile: s.profile });
