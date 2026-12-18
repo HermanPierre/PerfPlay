@@ -122,12 +122,8 @@ FocusScope {
                     { t: "•  Sous-titres : toujours au choix" }];
         var out = [{ t: d.name, s: true }, { t: "Version convertie pour la Freebox", b: true }];
         if (d.why === null) out.push({ t: "…" });
-        else if (!d.why.length) out.push({ t: "La Freebox ne lit pas l'original tel quel." });
-        else {
-            out.push({ t: "Pourquoi :" });
-            d.why.slice(0, 3).forEach(function (w) { out.push({ t: "•  " + w }); });
-        }
-        out.push({ t: "Plex a donc fait une copie" + (d.lang ? " en " + d.lang + " seulement" : "") + ", que la Freebox lit." }, { t: "Ce que ça change", b: true, gap: true },
+        else d.why.slice(0, 3).forEach(function (w) { out.push({ t: w }); });   // [] = only the language: no reason line
+        out.push({ t: "Plex a fait une copie" + (d.lang ? " en " + d.lang + " seulement" : "") + ", que la Freebox lit." }, { t: "Ce que ça change", b: true, gap: true },
                  { t: "•  Une seule langue : " + (d.lang ? d.lang + ", choisie" : "celle choisie") + " au téléchargement" }, { t: "•  Sous-titres : toujours au choix" });
         return out;
     }

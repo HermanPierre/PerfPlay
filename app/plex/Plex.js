@@ -453,19 +453,19 @@ function boxIssues(item, anyNetwork) {
         out.push(no + "la vidéo " + codecName(vcodec) + ".");
     }
 
-    var a = selectedStream(p, 2), all = streamsOf(p, 2);
+    var a = selectedStream(p, 2);
     var acodec = String(a ? a.codec : m.audioCodec).toLowerCase(), dts = acodec === "dca" || acodec === "dts";
     if (DIRECT_AUDIO.indexOf(acodec) < 0 && !(dts && !/hd|ma|hra|x/i.test((a && a.profile) || "")))   // DTS core plays
         out.push(no + "le son " + codecName(acodec) + (dts ? "-HD" : "") + ".");
-    var lang = function (s) { return "en " + (s.language || s.languageCode || "?"); };
-    if (a && a !== all[0]) {   // QtMultimedia 5 cannot pick an audio track (fbx.media can, but is restricted to Free)
-        out.push("Le lecteur vidéo que Free donne aux applis ne sait pas choisir la langue : il lirait l'original "
-                 + lang(all[0]) + " (sa langue par défaut), pas " + lang(a) + ".");
-    }
     return out;
 }
 
-function boxCanPlay(item, anyNetwork) { return !boxIssues(item, anyNetwork).length; }
+// Also needs a copy: another language than the file's first one (QtMultimedia 5 cannot pick an audio track). Not listed
+// in boxIssues: the owner found every wording of it unreadable; the info box says the copy has that language only.
+function boxCanPlay(item, anyNetwork) {
+    var p = firstPart(item), a = selectedStream(p, 2);
+    return !boxIssues(item, anyNetwork).length && !(a && a !== streamsOf(p, 2)[0]);
+}
 
 // clientSubs: the app draws text subtitles itself, so only an image subtitle still forces a transcode (burn).
 // converted: the offline copy is the one Plex converted for the box (H.264 + the audio chosen at download time).
