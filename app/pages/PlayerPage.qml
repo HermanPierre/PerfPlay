@@ -768,6 +768,8 @@ FocusScope {
             if (page.seekFrom >= 0 && Math.abs(position - page.pendingSeek) * 2 <= Math.max(10000, Math.abs(page.seekFrom - page.pendingSeek))) {
                 page.pendingSeek = -1;
                 page.seekFrom = -1;
+            } else if (page.seekFrom >= 0 && page.seekFrom < 1000 && page.seekChecks === 0 && position > 1000) {
+                page.seekStuck();   // sent while the media loaded and ignored (measured on a Freebox copy): send it again now
             }
             if (!noticeTimer.running)   // an error notice stays its 3 s
                 page.switching = false;
