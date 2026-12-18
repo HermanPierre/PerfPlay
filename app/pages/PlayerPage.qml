@@ -118,8 +118,15 @@ FocusScope {
     function begin(ms) {
         var self = page, it = item, d = DiskRef.get();
         loadCues();
-        if (local || maxKbps || !d || !Plex.downloadPath(it.ratingKey) || !Plex.canDirectPlay(it, true, drawSubs))
+        if (local || maxKbps || !d || !Plex.downloadPath(it.ratingKey) || !Plex.canDirectPlay(it, true, drawSubs)) {
+            if (!local && d && Plex.downloadPath(it.ratingKey)) {   // box log: which direct-play rule kept the copy out
+                var pt = Plex.firstPart(it) || {}, v = Plex.streamsOf(pt, 1)[0] || {}, a = Plex.selectedStream(pt, 2) || {};
+                console.log("Player: Freebox copy not used: quality", maxKbps, "|", (Plex.firstMedia(it) || {}).container || pt.container,
+                            v.codec, v.height + "p", "bitDepth", v.bitDepth, v.profile, "level", v.level, "| audio", a.codec, a.profile || "",
+                            a === Plex.streamsOf(pt, 2)[0] ? "first" : "NOT first", "| subs", (Plex.selectedStream(pt, 3) || {}).codec || "none", drawSubs);
+            }
             return start(ms);
+        }
         var go = function (u) {
             localWait.cb = null;
             localWait.stop();
