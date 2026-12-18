@@ -11,3 +11,6 @@ sdk/desktop/
 *.pem
 *.p12
 secrets/
+
+# Claude Code agent worktrees
+.claude/worktrees/
