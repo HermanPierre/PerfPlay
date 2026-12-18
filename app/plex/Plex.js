@@ -458,9 +458,9 @@ function boxIssues(item, anyNetwork) {
     if (DIRECT_AUDIO.indexOf(acodec) < 0 && !(dts && !/hd|ma|hra|x/i.test((a && a.profile) || "")))   // DTS core plays
         out.push(no + "le son " + codecName(acodec) + (dts ? "-HD" : "") + ".");
     var lang = function (s) { return "en " + (s.language || s.languageCode || "?"); };
-    if (a && a !== all[0]) {   // the box always plays the file's first audio track
-        if (out.length) out.push("Elle ne sait pas non plus changer la langue d'un fichier : elle lirait " + lang(all[0]) + ", pas " + lang(a) + ".");
-        else out.push("La Freebox lit l'original " + lang(all[0]) + ", mais pas " + lang(a) + " : elle ne sait pas changer la langue d'un fichier.");
+    if (a && a !== all[0]) {   // QtMultimedia 5 cannot pick an audio track (fbx.media can, but is restricted to Free)
+        out.push("Le lecteur vidéo que Free donne aux applis ne sait pas choisir la langue : il lirait l'original "
+                 + lang(all[0]) + " (sa langue par défaut), pas " + lang(a) + ".");
     }
     return out;
 }

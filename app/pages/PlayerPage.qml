@@ -29,6 +29,7 @@ FocusScope {
     property real resumeMs: 0       // absolute position kept when the session ends (error screen, retry)
     property real pendingSeek: -1   // direct play: target shown/reported until the position gets near it
     property real seekFrom: -1      // position when that seek was sent, -1 = not sent yet (media not seekable)
+    property int seekChecks: 0      // seekCheck rounds for the current pendingSeek
     property real seekTarget: -1    // user seek waiting for the 700 ms debounce
     property bool latched: false    // transcode: offset rule decided on the first progress
     property bool addOffset: false
@@ -117,6 +118,8 @@ FocusScope {
         latched = false;
         seekFrom = -1;
         pendingSeek = transcode || ms <= 0 ? -1 : ms;
+        seekChecks = 0;
+        if (pendingSeek >= 0) seekCheck.restart();
         player.source = p.url;
         player.play();
     }
@@ -400,6 +403,36 @@ FocusScope {
         }
     }
 
+    // A direct-play seek that never lands (measured: a resume on a Freebox copy started at 0 with the OSD time frozen on the
+    // target): send it again once, then give up: a linked copy resumes from Plex at that time, a bare file shows where it is.
+    function seekStuck() {
+        if (!alive || !p || pendingSeek < 0)
+            return;
+        if (player.playbackState !== MediaPlayer.PlayingState || player.position <= 0)
+            return seekCheck.restart();   // paused or not started yet: nothing to judge
+        seekChecks++;
+        console.log("Player: seek not landed", seekChecks, "target", pendingSeek, "pos", player.position, "seekable", player.seekable, local ? "local" : p.protocol);
+        if (seekChecks < 3) {
+            if (player.seekable) {
+                seekFrom = player.position;
+                player.seek(pendingSeek);
+            }
+            return seekCheck.restart();
+        }
+        var t = pendingSeek;
+        pendingSeek = -1;
+        seekFrom = -1;
+        if (local && linked) {
+            localUrls = [];
+            switchText = "Reprise depuis Plex…";
+            switching = true;
+            return start(t);
+        }
+        switchText = "Impossible d'avancer dans ce fichier.";
+        switching = true;
+        noticeTimer.restart();
+    }
+
     function seekBy(delta) {
         if (!p)
             return;
@@ -434,6 +467,8 @@ FocusScope {
         } else {
             pendingSeek = t;
             seekFrom = -1;
+            seekChecks = 0;
+            seekCheck.restart();
             applySeek();
             showSub();   // paused: the subtitle timer is not running
         }
@@ -810,6 +845,11 @@ FocusScope {
         id: seekTimer
         interval: 700
         onTriggered: page.commitSeek()
+    }
+    Timer {
+        id: seekCheck
+        interval: 4000
+        onTriggered: page.seekStuck()
     }
     Timer {
         id: osdTimer
