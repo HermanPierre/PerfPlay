@@ -110,7 +110,7 @@ FocusScope {
             d.why.slice(0, 3).forEach(function (w) { out.push({ t: "•  " + w }); });
         }
         out.push({ t: "Plex en a fait une copie qu'elle lit." }, { t: "Ce que ça change", b: true, gap: true },
-                 { t: "•  Une seule langue" + (d.lang ? " : " + d.lang : "") }, { t: "•  Sous-titres : toujours au choix" });
+                 { t: "•  Une seule langue : " + (d.lang ? d.lang + ", choisie" : "celle choisie") + " au téléchargement" }, { t: "•  Sous-titres : toujours au choix" });
         return out;
     }
 
