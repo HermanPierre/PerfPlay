@@ -273,7 +273,7 @@ QtObject {
                     return { name: p.name, tag: p.tag, ratingKey: p.tag === Plex.downloadTag(p.rk) ? p.rk : "",
                              path: f.path, taskId: busy ? t.id : -1, bytes: busy ? (t.size || 0) : 0,
                              info: !busy ? "" : t.status === "error" ? "Erreur (" + (t.error || "?") + ")"
-                                 : Math.floor((t.rx_pct || 0) / 100) + " %" };
+                                 : dlText(Math.floor((t.rx_pct || 0) / 100) + " %", !!convInfo(f.name)) };
                 });
                 var old = Plex.state().downloads, here = {};
                 (files || []).forEach(function (f) { here[bare(f.path)] = true; });
@@ -294,7 +294,8 @@ QtObject {
                 out.forEach(function (x) {
                     if (x.tag && Plex.state().conversions[x.tag])
                         return step(x.tag, taskOf[x.path], function (s) {
-                            if (s) x.info = s === "error" ? "Erreur (conversion Plex)" : s.replace(/^conversion/, "Conversion par Plex :");
+                            if (s) x.info = s === "error" ? "Erreur (conversion Plex)"
+                                : /^conversion/.test(s) ? s.replace(/^conversion/, "Conversion par Plex :") : dlText(s, true);
                             settle();
                         });
                     if (x.taskId >= 0) return settle();
@@ -375,7 +376,11 @@ QtObject {
         return out;
     }
 
-    // cb(state) of Plex item rk on the disk: "" not there, "ready", "NN %" downloading, "conversion NN %", "error".
+    // Téléchargements text of a running download; conv: the file Plex converted for the box.
+    function dlText(pct, conv) { return (conv ? "Téléchargement du fichier converti : " : "Téléchargement : ") + pct; }
+
+    // cb(state) of Plex item rk on the disk: "" not there, "ready", "NN %" downloading ("converti NN %": the converted
+    // file), "conversion NN %" (Plex converts it first), "error".
     function status(rk, cb) {
         var path = available ? Plex.downloadPath(rk) : "";
         if (!path) return cb("");
@@ -384,7 +389,8 @@ QtObject {
             client.downloads.read().then(function (t) {
                 var x = (t || []).filter(function (x) { return x.download_dir && bare(x.download_dir) === bare(path); })[0];
                 step(Plex.downloadTag(rk), x, function (s) {
-                    cb(s || (!x || x.status === "done" ? "ready" : x.status === "error" ? "error" : Math.floor((x.rx_pct || 0) / 100) + " %"));
+                    s = s || (!x || x.status === "done" ? "ready" : x.status === "error" ? "error" : Math.floor((x.rx_pct || 0) / 100) + " %");
+                    cb(/^\d+ %$/.test(s) && convertedCopy(rk) ? "converti " + s : s);
                 });
             }, function () { cb("ready"); });
         });
@@ -395,6 +401,7 @@ QtObject {
         return state === "ready" ? "Téléchargé sur la Freebox"
              : state === "error" ? "Échec du téléchargement : voir Téléchargements"
              : state.indexOf("conversion") === 0 ? "Conversion par Plex : " + state.slice(11)
+             : state.indexOf("converti ") === 0 ? "Téléchargement du fichier converti : " + state.slice(9)
              : state ? "Téléchargement en cours : " + state
              : "Télécharger sur la Freebox" + (bytes ? "  ·  " + sizeText(bytes) : "");
     }
