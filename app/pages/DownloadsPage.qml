@@ -120,13 +120,13 @@ FocusScope {
 
     Keys.onPressed: {
         var k = event.key;
-        console.log("Downloads key", k);   // temporary: which code the box sends for the yellow key
         if (details) {   // any key closes it
             details = null;
             event.accepted = true;
             return;
         }
-        if ((k === Qt.Key_Info || k === Qt.Key_Help || k === Qt.Key_I) && !confirm && rows.count && list.currentIndex >= 0) {
+        // the box sends Key_Help for yellow
+        if ((k === Qt.Key_Help || k === Qt.Key_Info || k === Qt.Key_I) && !confirm && rows.count && list.currentIndex >= 0) {
             var c = rows.get(list.currentIndex);
             showDetails({ name: c.name, ratingKey: c.ratingKey });
             event.accepted = true;

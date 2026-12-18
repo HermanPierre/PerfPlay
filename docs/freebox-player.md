@@ -81,7 +81,7 @@ Values confirmed by `qmlkeys/main.qml:19-70`, which prints the code of any key, 
 | Record | `Key_MediaRecord` |
 | Blue | `Key_Search` (search) |
 | Green | `Key_Menu` (menu): `Keys.onMenuPressed` in `miniplay/player.qml:74` |
-| Yellow | `Key_Info` (info) |
+| Yellow | `Key_Help` on the real box (0x01000058, logged 2026-12-18); the qmlkeys sample says `Key_Info` |
 
 Free's own player OSD also handles `Key_Help` (toggle info panel) and `Key_Return` (`player_timeline.qml:142-163`).
 

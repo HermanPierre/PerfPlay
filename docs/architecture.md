@@ -19,7 +19,7 @@ fbx.os.*, fbx.wl, fbx.system (restricted, absent on desktop). No C++.
   pages draw no full-screen background; `main.qml` draws it and hides it while the top page has
   `property bool videoPage: true` (PlayerPage).
 - Remote keys: OK=`Qt.Key_Return`, Back=`Qt.Key_Back`, arrows, digits, play/pause=`Qt.Key_MediaTogglePlayPause`,
-  yellow=`Qt.Key_Info`, green=`Qt.Key_Menu`, blue=`Qt.Key_Search`. Stop/FF/REW/Next/Prev unverified: also accept
+  yellow=`Qt.Key_Help` (measured on the box, 0x01000058; the SDK sample says `Key_Info`, both accepted), green=`Qt.Key_Menu`, blue=`Qt.Key_Search`. Stop/FF/REW/Next/Prev unverified: also accept
   `Key_MediaStop`, `Key_MediaPlay`, `Key_MediaPause`, `Key_MediaNext`, `Key_MediaPrevious`, `Key_Forward`, and on
   desktop Space=play/pause, Left/Right=seek.
 - HTTPS to `*.plex.direct` is unverified on the box → prefer the server's local `http://IP:32400` connection.

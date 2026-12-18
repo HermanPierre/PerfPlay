@@ -165,7 +165,7 @@ def media(rk, container="mp4", video=None, audio=(("aac", "fre", None),), subs=(
     v.update(video or {})
     streams = [v]
     for i, (codec, lang, profile) in enumerate(audio):
-        streams.append(dict(id=rk * 10 + 1 + i, streamType=2, index=1 + i, codec=codec, languageCode=lang,
+        streams.append(dict(id=rk * 10 + 1 + i, streamType=2, index=1 + i, codec=codec, languageCode=lang, language=LANG[lang],
                             channels=6 if codec == "dca" else 2, selected=i == 0,
                             displayTitle=f"{LANG[lang]} ({codec.upper()})", **({"profile": profile} if profile else {})))
     for j, (codec, lang) in enumerate(subs):

@@ -451,8 +451,9 @@ function boxIssues(item, anyNetwork) {
     }
 
     var a = selectedStream(p, 2), all = streamsOf(p, 2);
+    var lang = function (s) { return s.language || s.languageCode || "?"; };
     if (a && a !== all[0])   // the box cannot switch audio tracks
-        out.push("la langue choisie, en " + (all.indexOf(a) + 1) + "e piste (elle ne lit que la 1re)");
+        out.push(lang(a) + ", " + (all.indexOf(a) + 1) + "e langue du fichier (elle ne lit que la 1re : " + lang(all[0]) + ")");
     var acodec = String(a ? a.codec : m.audioCodec).toLowerCase(), dts = acodec === "dca" || acodec === "dts";
     if (DIRECT_AUDIO.indexOf(acodec) < 0 && !(dts && !/hd|ma|hra|x/i.test((a && a.profile) || "")))   // DTS core plays
         out.push("le son " + codecName(acodec) + (dts ? "-HD" : ""));

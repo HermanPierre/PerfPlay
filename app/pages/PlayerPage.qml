@@ -660,7 +660,7 @@ FocusScope {
         var k = event.key;
         event.accepted = true;
         if (menuOpen) {
-            if (k === Qt.Key_Back || k === Qt.Key_Escape || k === Qt.Key_Backspace || k === Qt.Key_Menu || k === Qt.Key_Info || k === Qt.Key_T)
+            if (k === Qt.Key_Back || k === Qt.Key_Escape || k === Qt.Key_Backspace || k === Qt.Key_Menu || k === Qt.Key_Info || k === Qt.Key_Help || k === Qt.Key_T)
                 menuOpen = false;
             else if ((k === Qt.Key_Left || k === Qt.Key_Right) && linked)   // a bare file has the subtitles tab only
                 menuTab = (menuTab + (k === Qt.Key_Right ? 1 : 2)) % 3;
@@ -683,7 +683,7 @@ FocusScope {
         else if (failed) {
             if (k === Qt.Key_Return || k === Qt.Key_Enter)
                 retry();
-        } else if (k === Qt.Key_Menu || k === Qt.Key_Info || k === Qt.Key_T)
+        } else if (k === Qt.Key_Menu || k === Qt.Key_Info || k === Qt.Key_Help || k === Qt.Key_T)
             openMenu();
         else if (k === Qt.Key_Down && canEpisodes && osdTimer.running && !event.isAutoRepeat)
             openEpisodes();
