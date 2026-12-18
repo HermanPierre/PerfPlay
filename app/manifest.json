@@ -1,7 +1,8 @@
 {
     "name": "PerfPlay",
-    "identifier": "io.github.hermanpierre.perfplay",
+    "identifier": "fr.perfplay.app",
     "description": "PerfPlay : lecteur ultra fluide pour vos serveurs Plex, sur Freebox Player",
+    "icon": "icon.png",
     "capabilities": {
         "net_lan": "required",
         "net_wan": "required",
