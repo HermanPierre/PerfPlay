@@ -127,10 +127,10 @@ FocusScope {
     function begin(ms) {
         var self = page, it = item, d = DiskRef.get(), conv = !!d && d.convertedCopy(it.ratingKey);
         loadCues();
-        if (local || maxKbps || !d || !Plex.downloadPath(it.ratingKey) || !Plex.canDirectPlay(it, true, drawSubs, conv)) {
+        if (local || !d || !Plex.downloadPath(it.ratingKey) || !Plex.canDirectPlay(it, true, drawSubs, conv)) {
             if (!local && d && Plex.downloadPath(it.ratingKey)) {   // box log: which direct-play rule kept the copy out
                 var pt = Plex.firstPart(it) || {}, v = Plex.streamsOf(pt, 1)[0] || {}, a = Plex.selectedStream(pt, 2) || {};
-                console.log("Player: Freebox copy not used: quality", maxKbps, "|", (Plex.firstMedia(it) || {}).container || pt.container,
+                console.log("Player: Freebox copy not used:", (Plex.firstMedia(it) || {}).container || pt.container,
                             v.codec, v.height + "p", "bitDepth", v.bitDepth, v.profile, "level", v.level, "| audio", a.codec, a.profile || "",
                             a === Plex.streamsOf(pt, 2)[0] ? "first" : "NOT first", "| subs", (Plex.selectedStream(pt, 3) || {}).codec || "none", drawSubs);
             }
@@ -282,7 +282,7 @@ FocusScope {
             cur = localSubId;
         } else if (menuTab === 2) {
             list = qualities.map(function (q) { return { id: q.id, label: q.label }; });
-            cur = maxKbps;
+            cur = local ? 0 : maxKbps;   // a Freebox copy plays as it is, whatever cap Plex would use
         } else {
             var type = menuTab === 0 ? 2 : 3;
             var st = (part().Stream || []).filter(function (s) { return s.streamType == type; });
@@ -330,6 +330,7 @@ FocusScope {
             localUrls = [];   // a local file only has its default tracks: the choice plays from the Plex server
         if (tab === 2) {
             maxKbps = e.id;
+            Plex.rememberQuality(item, e.id);
             return start(at);
         }
         var type = tab === 0 ? 2 : 3, pt = part();
@@ -649,6 +650,7 @@ FocusScope {
     Component.onCompleted: {
         showOsd();
         var self = page;   // entry points that skip DetailPage (item menu "Reprendre") get the show's languages too
+        maxKbps = Plex.savedQuality(item);   // used when Plex streams; a Freebox copy still wins (begin)
         Plex.applyShowTracks(item, function () { if (self.alive) self.begin(self.offsetMs); });
     }
     Component.onDestruction: {

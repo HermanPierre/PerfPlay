@@ -196,6 +196,11 @@ FocusScope {
         var a = [{ label: "Se déconnecter", run: function () { Plex.logout(); page.stack.clear("pages/LoginPage.qml"); } }];
         if (hasProfiles)
             a.unshift({ label: "Changer de profil", run: function () { page.stack.clear("pages/ProfilePage.qml"); } });
+        a.push({ label: "Infos sur l'application", run: function () {
+            menu.visible = false;
+            rowsView.forceActiveFocus();
+            page.stack.push("pages/AboutPage.qml");
+        } });
         return a;
     }
 

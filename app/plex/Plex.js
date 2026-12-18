@@ -14,6 +14,7 @@ var clientId = "", userToken = "", server = null, profile = "";
 var hlsBroken = false;
 var pending = [];     // cancel functions of in-flight requests
 var trackPrefs = {};  // profile|showKey -> {a: audio language, s: subtitle language or null = none, f: forced}
+var qualityPrefs = {}; // profile|showKey or profile|movieKey -> quality cap in kb/s chosen in the player
 var downloads = {};   // "<server id, 8 chars>-<ratingKey>" -> base64 folder path of the offline copy (Disk.qml syncs it)
 var conversions = {}; // same tag -> {q, i, dl} Plex download-queue item still converting (dl: handed to the Freebox)
 var selections = {};  // partId -> {2: audioStreamID, 3: subtitleStreamID} from the last selectStreams()
@@ -145,6 +146,7 @@ function init(c) {
     server = cfg.server || null;
     profile = cfg.profile || "";
     trackPrefs = cfg.trackPrefs || {};
+    qualityPrefs = cfg.qualityPrefs || {};
     downloads = cfg.downloads || {};
     conversions = cfg.conversions || {};
     if (!clientId) {
@@ -155,7 +157,7 @@ function init(c) {
 
 function state() {
     return { clientId: clientId, userToken: userToken, server: server, profile: profile, trackPrefs: trackPrefs,
-             downloads: downloads, conversions: conversions };
+             qualityPrefs: qualityPrefs, downloads: downloads, conversions: conversions };
 }
 
 function logout() {
@@ -164,6 +166,7 @@ function logout() {
     profile = "";
     selections = {};
     trackPrefs = {};
+    qualityPrefs = {};
     save();
 }
 
@@ -431,32 +434,32 @@ function selectedStream(part, type) {
 }
 
 // What the Freebox Player cannot decode in this media (subtitles aside), [] = it plays it as is; else an offline copy
-// is converted by Plex first. Short French phrases, shown in the Téléchargements info box.
+// is converted by Plex first. Short French sentences, shown in the Téléchargements info box.
 // anyNetwork: ignore the relay rule (the offline copy on the Freebox disk does not go through the Plex relay).
 function boxIssues(item, anyNetwork) {
-    var m = firstMedia(item), p = firstPart(item), out = [];
-    if (!p || !p.key) return ["ce fichier (introuvable sur le serveur)"];
-    if (server && server.relay && !anyNetwork) out.push("un serveur Plex en relais");
+    var m = firstMedia(item), p = firstPart(item), out = [], no = "La Freebox ne lit pas ";
+    if (!p || !p.key) return ["Fichier introuvable sur le serveur."];
+    if (server && server.relay && !anyNetwork) out.push("Le serveur Plex passe par un relais.");
     var cont = String(m.container || p.container).toLowerCase();
-    if (DIRECT_CONTAINERS.indexOf(cont) < 0) out.push("le format de fichier " + cont.toUpperCase());
+    if (DIRECT_CONTAINERS.indexOf(cont) < 0) out.push(no + "le format de fichier " + cont.toUpperCase() + ".");
 
     var v = streamsOf(p, 1)[0] || {};
     var vcodec = String(v.codec || m.videoCodec).toLowerCase(), h = parseInt(v.height || m.height, 10) || 0;
-    if (h > 1080) out.push("l'image en " + (h >= 2000 ? "4K" : h + "p"));
+    if (h > 1080) out.push(no + "l'image en " + (h >= 2000 ? "4K" : h + "p") + ".");
     if (vcodec === "h264") {
-        if ((parseInt(v.bitDepth, 10) || 8) > 8 || /10/.test(v.profile || "")) out.push("la vidéo en 10 bits");
-        if ((parseInt(v.level, 10) || 0) > 41) out.push("la vidéo H.264 niveau " + (v.level / 10).toFixed(1));
+        if ((parseInt(v.bitDepth, 10) || 8) > 8 || /10/.test(v.profile || "")) out.push(no + "la vidéo en 10 bits.");
+        if ((parseInt(v.level, 10) || 0) > 41) out.push(no + "la vidéo H.264 niveau " + (v.level / 10).toFixed(1) + ".");
     } else if (["mpeg2video", "vc1", "mpeg4"].indexOf(vcodec) < 0) {
-        out.push("la vidéo " + codecName(vcodec));
+        out.push(no + "la vidéo " + codecName(vcodec) + ".");
     }
 
     var a = selectedStream(p, 2), all = streamsOf(p, 2);
     var lang = function (s) { return s.language || s.languageCode || "?"; };
     if (a && a !== all[0])   // the box cannot switch audio tracks
-        out.push(lang(a) + ", " + (all.indexOf(a) + 1) + "e langue du fichier (elle ne lit que la 1re : " + lang(all[0]) + ")");
+        out.push("Le fichier démarre en " + lang(all[0]) + " et la Freebox ne sait pas passer en " + lang(a) + ".");
     var acodec = String(a ? a.codec : m.audioCodec).toLowerCase(), dts = acodec === "dca" || acodec === "dts";
     if (DIRECT_AUDIO.indexOf(acodec) < 0 && !(dts && !/hd|ma|hra|x/i.test((a && a.profile) || "")))   // DTS core plays
-        out.push("le son " + codecName(acodec) + (dts ? "-HD" : ""));
+        out.push(no + "le son " + codecName(acodec) + (dts ? "-HD" : "") + ".");
     return out;
 }
 
@@ -755,6 +758,19 @@ function rememberTracks(item) {
     var a = st.filter(function (s) { return s.streamType == 2 && s.selected; })[0];
     var sub = st.filter(function (s) { return s.streamType == 3 && s.selected; })[0];
     trackPrefs[key] = { a: a ? streamLang(a) : "", s: sub ? streamLang(sub) : null, f: !!(sub && sub.forced) };
+    save();
+}
+
+// Quality cap chosen in the player (kb/s, 0 = original), per profile and title: a show keeps one for all its episodes.
+function qualityKey(item) {
+    var k = item && (item.grandparentRatingKey || item.ratingKey);
+    return k ? profile + "|" + k : "";
+}
+function savedQuality(item) { return qualityPrefs[qualityKey(item)] || 0; }
+function rememberQuality(item, kbps) {
+    var k = qualityKey(item);
+    if (!k) return;
+    if (kbps) qualityPrefs[k] = kbps; else delete qualityPrefs[k];
     save();
 }
 

@@ -13,6 +13,8 @@ FocusScope {
     property string space: ""
     property var confirm: null      // copy of the row waiting for "OK = supprimer"
     property bool opening: false    // a second OK before PlayerPage shows up would push a second player
+    property var resume: null       // {it, urls, path, off}: "Reprendre à" or "Lire depuis le début" before playing
+    property int resumeSel: 0
     property var details: null      // yellow-key box of the highlighted copy: {conv, lang, why: [..], null while asking Plex}
     // Opened from a "Plex unreachable" screen: copies play as bare files without asking Plex, no thumbnail (no ratingKey,
     // so no request to a server that does not answer), no deletion (nothing can check what the profile may see).
@@ -55,6 +57,15 @@ FocusScope {
         if (x.ratingKey) open(x.ratingKey); else Plex.findEpisode(x.name, function (e, key) { open(key); });   // folder from before the [tag]
     }
 
+    function start(it, urls, path, off) {
+        resume = null;
+        stack.push("pages/PlayerPage.qml", { item: it, localUrls: urls, localDir: path, offsetMs: off });
+    }
+    function hms(ms) {
+        var t = Math.floor(ms / 1000), m = Math.floor(t / 60) % 60, r = t % 60;
+        return Math.floor(t / 3600) + ":" + (m < 10 ? "0" : "") + m + ":" + (r < 10 ? "0" : "") + r;
+    }
+
     function play(x) {
         if (opening) return;
         var self = page, path = x.path;   // x is a model row: the 5 s refresh may replace it
@@ -67,7 +78,10 @@ FocusScope {
                 if (!self.alive) return;
                 self.opening = false;
                 self.message = err ? "Erreur : " + err : "";
-                if (!err) self.stack.push("pages/PlayerPage.qml", { item: it, localUrls: urls, localDir: path });
+                if (err) return;
+                var off = parseInt(it.viewOffset) || 0;   // Plex position of a linked copy; a bare file has none
+                if (off > 0) { self.resumeSel = 0; self.resume = { it: it, urls: urls, path: path, off: off }; }
+                else self.start(it, urls, path, 0);
             });
         });
     }
@@ -110,16 +124,23 @@ FocusScope {
         if (d.why === null) out.push({ t: "…" });
         else if (!d.why.length) out.push({ t: "La Freebox ne lit pas l'original tel quel." });
         else {
-            out.push({ t: "La Freebox ne lit pas :" });
+            out.push({ t: "Pourquoi :" });
             d.why.slice(0, 3).forEach(function (w) { out.push({ t: "•  " + w }); });
         }
-        out.push({ t: "Plex en a fait une copie qu'elle lit." }, { t: "Ce que ça change", b: true, gap: true },
+        out.push({ t: "Plex a donc fait une copie que la Freebox lit." }, { t: "Ce que ça change", b: true, gap: true },
                  { t: "•  Une seule langue : " + (d.lang ? d.lang + ", choisie" : "celle choisie") + " au téléchargement" }, { t: "•  Sous-titres : toujours au choix" });
         return out;
     }
 
     Keys.onPressed: {
         var k = event.key;
+        if (resume) {
+            if (k === Qt.Key_Up || k === Qt.Key_Down) resumeSel = 1 - resumeSel;
+            else if (k === Qt.Key_Enter) start(resume.it, resume.urls, resume.path, resumeSel ? 0 : resume.off);
+            else if (k === Qt.Key_Back || k === Qt.Key_Escape || k === Qt.Key_Backspace) resume = null;
+            event.accepted = true;
+            return;
+        }
         if (details) {   // any key closes it
             details = null;
             event.accepted = true;
@@ -145,7 +166,9 @@ FocusScope {
     }
 
     Keys.onReturnPressed: {   // runs before onPressed (Qt calls the specific key handler first)
-        if (details)
+        if (resume)
+            start(resume.it, resume.urls, resume.path, resumeSel ? 0 : resume.off);
+        else if (details)
             details = null;
         else if (confirm)
             remove(confirm);
@@ -178,7 +201,7 @@ FocusScope {
         clip: true
         focus: true
         boundsBehavior: Flickable.StopAtBounds
-        keyNavigationEnabled: page.details === null   // with the info box open, arrows reach the page and close it
+        keyNavigationEnabled: page.details === null && page.resume === null   // with the info box open, arrows reach the page and close it
         highlightMoveDuration: 0
         highlightResizeDuration: 0
         model: ListModel { id: rows }
@@ -270,6 +293,29 @@ FocusScope {
                     color: modelData.b ? "white" : modelData.s ? "#9a9aa4" : "#d0d0d8"
                     elide: modelData.s ? Text.ElideRight : Text.ElideNone
                     maximumLineCount: modelData.s ? 1 : 3
+                }
+            }
+        }
+    }
+
+    Rectangle {   // resume choice, styled like the Home menu
+        visible: page.resume !== null
+        anchors.centerIn: parent
+        width: 520; height: 2 * 64 + 16
+        color: "#24242c"; border.color: "#3a3a44"; border.width: 2
+        Column {
+            x: 8; y: 8
+            Repeater {
+                model: page.resume ? ["Reprendre à " + page.hms(page.resume.off), "Lire depuis le début"] : []
+                Rectangle {
+                    width: 504; height: 64
+                    color: index === page.resumeSel ? "#E5A00D" : "#24242c"
+                    Text {
+                        anchors.centerIn: parent
+                        text: modelData
+                        color: index === page.resumeSel ? "black" : "white"
+                        font.pixelSize: 24
+                    }
                 }
             }
         }

@@ -232,11 +232,28 @@ TestCase {
             fn(c.Media[0], c.Media[0].Part[0].Stream);
             return Plex.boxIssues(c, true).join(" | ");
         }
-        compare(issues(function (md, s) { s[0].codec = "hevc"; s[0].bitDepth = 10; }), "la vidéo HEVC");
-        compare(issues(function (md, s) { s[0].profile = "high 10"; s[0].level = 51; }), "la vidéo en 10 bits | la vidéo H.264 niveau 5.1");
+        compare(issues(function (md, s) { s[0].codec = "hevc"; s[0].bitDepth = 10; }), "La Freebox ne lit pas la vidéo HEVC.");
+        compare(issues(function (md, s) { s[0].profile = "high 10"; s[0].level = 51; }), "La Freebox ne lit pas la vidéo en 10 bits. | La Freebox ne lit pas la vidéo H.264 niveau 5.1.");
         compare(issues(function (md, s) { s[1].selected = false; s[2].selected = true; s[2].profile = "ma"; }),
-                "Anglais, 2e langue du fichier (elle ne lit que la 1re : Français) | le son DTS-HD");
-        compare(issues(function (md, s) { s[1].codec = "truehd"; s[0].height = 2160; }), "l'image en 4K | le son TrueHD");
+                "Le fichier démarre en Français et la Freebox ne sait pas passer en Anglais. | La Freebox ne lit pas le son DTS-HD.");
+        compare(issues(function (md, s) { s[1].codec = "truehd"; s[0].height = 2160; }), "La Freebox ne lit pas l'image en 4K. | La Freebox ne lit pas le son TrueHD.");
+    }
+
+    function test_06b_quality_memory() {
+        var keep = Plex.state();   // later tests use the server connected in test_03
+        initPlex({ profile: "Moi" });
+        var ep1 = { ratingKey: "11", grandparentRatingKey: "10" }, ep2 = { ratingKey: "12", grandparentRatingKey: "10" };
+        Plex.rememberQuality(ep1, 8000);
+        compare(Plex.savedQuality(ep2), 8000, "next episode of the show keeps it");
+        compare(Plex.savedQuality({ ratingKey: "20" }), 0, "another title starts in original");
+        compare(Plex.savedQuality({ type: "local" }), 0, "bare file");
+        Plex.rememberQuality(ep2, 0);
+        compare(Plex.savedQuality(ep1), 0, "back to original");
+        initPlex({ profile: "Enfants", qualityPrefs: { "Moi|10": 4000 } });
+        compare(Plex.savedQuality(ep1), 0, "per profile");
+        initPlex({ profile: "Moi", qualityPrefs: { "Moi|10": 4000 } });
+        compare(Plex.savedQuality(ep1), 4000, "kept across restarts");
+        initPlex(keep);
     }
 
     function test_06c_conversion() {
