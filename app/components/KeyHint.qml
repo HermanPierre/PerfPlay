@@ -1,7 +1,7 @@
 import QtQuick 2.7
 
 // Remote-key hints drawn like the Freebox remote buttons: keys: [{key: "green", text: "menu"}, ...]
-// key: red | green | yellow | blue | ok | back | leftright | updown | digits
+// key: red | green | yellow | blue | ok | back | leftright | digits
 Row {
     id: root
     property var keys: []

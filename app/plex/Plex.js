@@ -170,6 +170,7 @@ function state() {
 }
 
 function logout() {
+    abortAll();   // a connect() still running must not save the old account's server after this
     userToken = "";
     server = null;
     profile = "";
@@ -178,6 +179,9 @@ function logout() {
     qualityPrefs = {};
     save();
 }
+
+// Plex cannot be reached (offline, timeout, 5xx): the pages then offer the household's Freebox copies.
+function unreachable(err) { return /injoignable|ne répond pas|joindre le serveur|code 5\d\d/.test(String(err || "")); }
 
 function abortAll() {
     var list = pending.slice();
@@ -236,7 +240,7 @@ function switchUser(uuid, pin, cb) {
             abortAll();   // a connect() still running for the previous profile must not save its server token after this
             userToken = body.authToken;
             server = null;
-            profile = body.title || body.username || "";
+            profile = body.title || body.username || String(uuid);   // never "": ProfilePage relies on it
             selections = {};
             save();
             cb(null);
@@ -403,7 +407,7 @@ function search(query, cb) {
 // Offline copy downloaded before folders carried their [tag] ("Show - S01E02 - Title", see Disk.title()):
 // cb(err, episode ratingKey on the current server, or "").
 function findEpisode(name, cb) {
-    var m = String(name || "").match(/^(.*) - S(\d+)E(\d+) - /), clean = function (t) { return String(t || "").replace(/[\/\\:*?"<>|]/g, " ").trim(); };
+    var m = String(name || "").match(/^(.*) - S(\d+)E(\d+) - (.*)$/), clean = function (t) { return String(t || "").replace(/[\/\\:*?"<>|]/g, " ").trim(); };
     if (!m) return cb(null, "");
     var want = m[1].trim();   // "What If...?" was saved as "What If... " (the ? became a space)
     search(want, function (err, list) {
@@ -413,7 +417,8 @@ function findEpisode(name, cb) {
             var se = (seasons || []).filter(function (x) { return +x.index === +m[2]; })[0];
             if (e2 || !se) return cb(e2, "");
             children(se.ratingKey, function (e3, eps) {
-                var ep = (eps || []).filter(function (x) { return +x.index === +m[3]; })[0];
+                // Two shows with one name (remakes): the episode title must match too, else no link rather than a wrong one.
+                var ep = (eps || []).filter(function (x) { return +x.index === +m[3] && m[4].indexOf(clean(x.title)) === 0; })[0];
                 cb(e3, ep ? String(ep.ratingKey) : "");
             });
         });
@@ -476,7 +481,7 @@ function boxIssues(item, anyNetwork) {
 
     var a = selectedStream(p, 2);
     var acodec = String(a ? a.codec : m.audioCodec).toLowerCase(), dts = acodec === "dca" || acodec === "dts";
-    if ((playerSafe ? ["aac", "ac3"] : DIRECT_AUDIO).indexOf(acodec) < 0
+    if ((a || m.audioCodec) && (playerSafe ? ["aac", "ac3"] : DIRECT_AUDIO).indexOf(acodec) < 0
             && !(dts && !playerSafe && !/hd|ma|hra|x/i.test((a && a.profile) || "")))   // DTS core plays
         out.push(no + "le son " + codecName(acodec) + (dts ? "-HD" : "") + ".");
     return out;
@@ -737,14 +742,17 @@ function convert(item, cb) {
             var it = (((b2 && b2.MediaContainer) || {}).AddedQueueItems || [])[0];
             console.log("Plex conversion: add", item.ratingKey, e2 || (it && it.id));
             if (e2 || !it) return cb(e2 || "Conversion refusée par le serveur Plex.");
-            cb(null, { q: q.id, i: it.id });
+            cb(null, { q: q.id, i: it.id, u: server.uri, p: profile });
         }, "Generic");
     }, "Generic");
 }
 
+// The queue item lives on that server for that profile: another one must not poll, fetch or delete it (same ids).
+function ownConversion(c) { return !!server && !!server.uri && (!c.u || (c.u === server.uri && c.p === profile)); }
+
 // cb(err, status, progress): status deciding|waiting|processing|available|error|expired, progress 0-100.
 function conversion(c, cb) {
-    if (!server || !server.uri) return cb("Aucun serveur Plex sélectionné.");
+    if (!ownConversion(c)) return cb("Conversion lancée depuis un autre serveur ou profil Plex.");
     request("GET", server.uri + "/downloadQueue/" + c.q + "/items/" + c.i, server.token, BROWSE_MS, function (err, body) {
         var it = (((body && body.MediaContainer) || {}).DownloadQueueItem || [])[0] || {};
         var ts = it.TranscodeSession || {};
@@ -762,7 +770,7 @@ function conversionUrl(c) {
 
 // Frees the converted file on the server.
 function endConversion(c) {
-    if (server && server.uri) request("DELETE", server.uri + "/downloadQueue/" + c.q + "/items/" + c.i, server.token, BROWSE_MS, null, "Generic");
+    if (ownConversion(c)) request("DELETE", server.uri + "/downloadQueue/" + c.q + "/items/" + c.i, server.token, BROWSE_MS, null, "Generic");
 }
 
 function setConversions(map) { conversions = map || {}; save(); }
@@ -824,7 +832,7 @@ function applyShowTracks(item, cb) {
     var a = p.a && (!curA || streamLang(curA) !== p.a) ? of(2).filter(function (s) { return streamLang(s) === p.a; })[0] : null;
     var want = p.s === null ? null
         : of(3).filter(function (s) { return streamLang(s) === p.s && !!s.forced === p.f; })[0]
-          || of(3).filter(function (s) { return streamLang(s) === p.s; })[0];
+          || (!p.f && of(3).filter(function (s) { return streamLang(s) === p.s; })[0]);   // forced only: never full subtitles
     var subChange = p.s === null ? !!curS : !!want && want !== curS && !(curS && streamLang(curS) === p.s && !!curS.forced === p.f);
     if (!a && !subChange) return cb(null, false);
     selectStreams(part.id, a ? a.id : undefined, subChange ? (want ? want.id : 0) : undefined, function (err) {

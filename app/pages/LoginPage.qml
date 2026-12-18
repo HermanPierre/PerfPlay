@@ -44,7 +44,7 @@ FocusScope {
         canPickOther = !!other;
         message = msg;
         // Not on a refusal: the disk is shared and a restricted profile must not reach the others' copies while Plex answers.
-        offline = /injoignable|ne répond pas|joindre le serveur|code 5\d\d/.test(msg) && !!DiskRef.get() && DiskRef.get().available;
+        offline = Plex.unreachable(msg) && !!DiskRef.get() && DiskRef.get().available;
         failSel = 0;
         hint = (offline ? [] : [{ key: "ok", text: "réessayer" }]).concat(other ? [{ key: "back", text: "autre serveur" }] : [],
             Plex.state().userToken ? [{ key: "green", text: "changer de compte" }] : []);

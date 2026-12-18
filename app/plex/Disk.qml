@@ -124,6 +124,7 @@ QtObject {
     function download(item, cb) {
         var part = (((item.Media || [])[0] || {}).Part || [])[0], srv = Plex.state().server;
         if (!part || !part.key || !srv) return cb("Fichier introuvable");
+        if (Plex.downloadPath(item.ratingKey)) return cb(null);   // already asked: status() shows where it is
         var tag = Plex.downloadTag(item.ratingKey), path = "", conv = !!tag && !Plex.boxCanPlay(item, true);
         var a = conv ? Plex.selectedStream(part, 2) : null;   // the one audio track Plex keeps in the converted copy
         ensure(function (err) {
@@ -254,6 +255,10 @@ QtObject {
         return m ? { lang: m[1] || "", at: m.index } : null;
     }
     function convertedCopy(rk) { return !!convInfo(bare(Plex.downloadPath(rk))); }
+    function convertedFor(item) {
+        var c = convInfo(bare(Plex.downloadPath(item.ratingKey))), a = Plex.selectedStream(Plex.firstPart(item), 2);
+        return !!c && (!a || convMark(a.language || a.displayTitle) === convMark(c.lang));
+    }
 
     // cb(err, [{name, path, info, bytes, taskId, tag, ratingKey}]): info "" = ready, else progress or error text; taskId -1
     // when no download runs; ratingKey "" unless the copy comes from the current server. Deletes finished tasks (the files
@@ -261,7 +266,7 @@ QtObject {
     function list(cb) {
         ensure(function (err) {
             if (err) return cb(err, []);
-            var tasks = [];
+            var tasks = [], cvBefore = Object.keys(Plex.state().conversions);
             client.downloads.read().then(function (t) {
                 tasks = t || [];
                 var top = bare(root) + "/";
@@ -284,6 +289,9 @@ QtObject {
                              info: !busy ? "" : t.status === "error" ? "Erreur (" + (t.error || "?") + ")"
                                  : dlText(Math.floor((t.rx_pct || 0) / 100) + " %", !!convInfo(f.name)) };
                 });
+                var cv = Plex.state().conversions, gone = cvBefore.filter(function (t) { return cv[t] && !tags[t]; });
+                gone.forEach(function (t) { Plex.endConversion(cv[t]); delete cv[t]; });
+                if (gone.length) Plex.setConversions(cv);
                 var old = Plex.state().downloads, here = {};
                 (files || []).forEach(function (f) { here[bare(f.path)] = true; });
                 for (var k in old) if (!tags[k] && here[bare(old[k])]) tags[k] = old[k];   // folders linked by name below

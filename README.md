@@ -39,7 +39,7 @@ Clavier : flèches, Entrée = OK, ⌫ = retour, M = menu, Espace = lecture/pause
 ## Tests
 
 ```bash
-python3 -m unittest tools/test_fbx.py tools/test_profile_access.py && node tools/test_subs.js
+python3 -m unittest tools/test_fbx.py tools/test_profile_access.py && for t in tools/test_*.js; do node $t || break; done
 python3 tools/fakeplex.py &   # port 32400
 /opt/homebrew/opt/qt@5/bin/qmltestrunner -import sdk/libfbxqml -import sdk/desktop -input tests/
 ```

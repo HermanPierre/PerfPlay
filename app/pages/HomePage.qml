@@ -122,7 +122,7 @@ FocusScope {
                     return;
                 // Server down (not a refusal: the disk is shared, a restricted profile must not reach the others' copies
                 // while Plex answers): retry, or the Freebox copies, which play without Plex (DownloadsPage offline).
-                if (err && /injoignable|ne répond pas|joindre le serveur|code 5\d\d/.test(err) && DiskRef.get() && DiskRef.get().available)
+                if (err && Plex.unreachable(err) && DiskRef.get() && DiskRef.get().available)
                     return fill(rid, null, [{ type: "retry", title: "Serveur Plex injoignable", sub: "OK = réessayer" },
                                             { type: "offline", title: "Voir les fichiers téléchargés", sub: "sur la Freebox" }]);
                 if (err)
@@ -228,6 +228,9 @@ FocusScope {
 
     function activated() {
         load("continue");
+        var r = rowsView.currentIndex >= 0 ? rows.get(rowsView.currentIndex) : null;   // the row the title was opened from: its ticks
+        if (r && r.rid !== "lib" && r.rid !== "continue")
+            load(r.rid);
     }
 
     Component.onCompleted: {

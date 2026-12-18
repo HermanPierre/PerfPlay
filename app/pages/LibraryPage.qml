@@ -87,6 +87,12 @@ FocusScope {
                  grandparentRatingKey: String(m.grandparentRatingKey || ""), inContinue: false };
     }
 
+    // Back from Detail or the player: the title just watched gets its tick (scroll and focus kept).
+    function activated() {
+        if (grid.currentIndex >= 0 && grid.currentIndex < items.count)
+            refreshAfter(items.get(grid.currentIndex).ratingKey);
+    }
+
     // After an ItemMenu action: refetch that item and update its row in place (scroll and focus kept).
     function refreshAfter(key) {
         var self = page, g = gen;

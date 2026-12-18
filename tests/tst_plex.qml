@@ -283,6 +283,27 @@ TestCase {
         verify(Plex.boxCanPlay(mpeg2, true), "a new start: the model's rules again");
     }
 
+    function test_06f_audit_fixes() {
+        var keep = Plex.state();
+        var silent = { ratingKey: "1", Media: [{ container: "mkv", Part: [{ key: "/f", Stream: [{ streamType: 1, codec: "h264", height: 720 }] }] }] };
+        compare(Plex.boxIssues(silent, true), [], "no audio track is not an audio problem");
+
+        function ep(subs) {
+            return { type: "episode", grandparentRatingKey: "77", Media: [{ Part: [{ id: 5, key: "/e", Stream: [
+                { streamType: 2, id: 1, languageCode: "fra", selected: true }].concat(subs) }] }] };
+        }
+        Plex.rememberTracks(ep([{ streamType: 3, id: 2, languageCode: "fra", forced: true, selected: true }]));
+        var changed = "not called";
+        Plex.applyShowTracks(ep([{ streamType: 3, id: 3, languageCode: "fra" }]), function (e, c) { changed = c; });
+        compare(changed, false, "forced only: the full French subtitles stay off");
+
+        var err = "";
+        Plex.conversion({ q: 1, i: 1, u: "http://another-server:32400", p: "" }, function (e) { err = e; });
+        verify(/autre serveur/.test(err), "another server's queue item is not polled");
+        verify(Plex.unreachable("Serveur Plex injoignable") && !Plex.unreachable("Élément introuvable"));
+        initPlex(keep);
+    }
+
     function test_06d_downloading_badge() {
         var keep = Plex.state(), tag = Plex.downloadTag("1004");
         Plex.setDownloading(tag, true);

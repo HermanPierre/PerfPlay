@@ -61,8 +61,6 @@ def render(w, h, shapes):
 ICONS = {
     # ◀ ▶
     "leftright": (32, 16, [tri((2, 8), (12, 2), (12, 14)), tri((30, 8), (20, 2), (20, 14))]),
-    # ▲ ▼
-    "updown": (32, 16, [tri((8, 2), (2, 13), (14, 13)), tri((24, 14), (18, 3), (30, 3))]),
     # ↩ (back): a half ring opening to the left with an arrow head at its lower end
     "back": (20, 16, [arc(11, 8, 5.5, 2.6, 270, 360), arc(11, 8, 5.5, 2.6, 0, 90),
                       lambda x, y: 4 <= x <= 11 and 1.2 <= y <= 3.8,

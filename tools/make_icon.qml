@@ -43,7 +43,7 @@ Window {
         interval: 300
         running: true
         onTriggered: icon.grabToImage(function (r) {
-            r.saveToFile(Qt.resolvedUrl("../app/icon.png").toString().replace("file://", ""));
+            r.saveToFile(decodeURIComponent(Qt.resolvedUrl("../app/icon.png").toString().replace("file://", "")));
             Qt.quit();
         })
     }

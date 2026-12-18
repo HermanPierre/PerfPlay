@@ -31,7 +31,7 @@ FocusScope {
     property real seekFrom: -1      // position when that seek was sent, -1 = not sent yet (media not seekable)
     property int seekChecks: 0      // seekCheck rounds for the current pendingSeek
     property real seekTarget: -1    // user seek waiting for the 700 ms debounce
-    property bool latched: false    // transcode: offset rule decided on the first progress
+    property bool latched: false    // first progress seen (transcode: offset rule decided then)
     property bool addOffset: false
     property int maxKbps: 0         // chosen quality cap, 0 = original
     property bool menuOpen: false
@@ -133,8 +133,11 @@ FocusScope {
     // subtitle is drawn by the app), else Plex; also Plex when the disk has not answered within 3 s.
     // The subtitle cues load meanwhile (loadCues), so nothing waits for the server to extract them.
     function begin(ms) {
-        var self = page, it = item, d = DiskRef.get(), conv = !!d && d.convertedCopy(it.ratingKey);
+        var self = page, it = item, d = DiskRef.get(), conv = !!d && d.convertedFor(it);
         loadCues();
+        // Opened from Téléchargements: the copy still has to play like the choice (image subtitle, other language).
+        if (local && linked && !Plex.canDirectPlay(it, true, drawSubs, conv))
+            localUrls = [];
         if (local || !d || !Plex.downloadPath(it.ratingKey) || !Plex.canDirectPlay(it, true, drawSubs, conv)) {
             if (!local && d && Plex.downloadPath(it.ratingKey)) {   // box log: which direct-play rule kept the copy out
                 var pt = Plex.firstPart(it) || {}, v = Plex.streamsOf(pt, 1)[0] || {}, a = Plex.selectedStream(pt, 2) || {};
@@ -240,6 +243,8 @@ FocusScope {
     }
 
     function fail() {
+        epOpen = false;   // OK on the error screen retries, not the focused episode tile
+        menuOpen = false;
         endSession();
         player.source = "";
         switching = false;
@@ -264,7 +269,7 @@ FocusScope {
         var order = ["direct", "http", "hls"], from = p.protocol, i = order.indexOf(from);
         if (from === "hls")
             Plex.markHlsBroken();
-        if (from === "direct")
+        if (from === "direct" && !latched)   // never played (not a network stall mid-film): this Player refuses it
             Plex.markDirectBroken();
         if (i < 0 || i === order.length - 1)
             return fail();
@@ -336,9 +341,8 @@ FocusScope {
             return;
         switchText = "Changement de piste…";
         switching = true;
-        if (tab !== 1)
-            localUrls = [];   // a local file only has its default tracks: the choice plays from the Plex server
         if (tab === 2) {
+            localUrls = [];   // a local file only has its default tracks: the choice plays from the Plex server
             maxKbps = e.id;
             Plex.rememberQuality(item, e.id);
             return start(at);
@@ -360,6 +364,7 @@ FocusScope {
             });
             if (type === 2) {
                 Plex.rememberTracks(item);
+                localUrls = [];   // only now: a failed change keeps the Freebox copy playing
                 return start(at);
             }
             subtitleChanged(e.id, burnt, at);
@@ -718,7 +723,7 @@ FocusScope {
     function ended() {
         if (canEpisodes && upState === 0)
             showUpNext();
-        else if (upState !== 1)
+        else if (upState !== 1 && !epWant)   // an episode picked just before the end is still loading
             stack.pop();
     }
 
@@ -833,8 +838,8 @@ FocusScope {
             }
             if (!noticeTimer.running)   // an error notice stays its 3 s
                 page.switching = false;
-            if (page.transcode && !page.latched) {
-                page.addOffset = position < page.p.offsetMs - 5000;
+            if (!page.latched) {
+                page.addOffset = page.transcode && position < page.p.offsetMs - 5000;
                 page.latched = true;
             }
             if (watchdog.running)

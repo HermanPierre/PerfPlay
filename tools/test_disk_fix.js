@@ -78,4 +78,23 @@ assert.strictEqual(shown.name.slice(0, disk.convInfo(shown.name).at), "Mr. Robot
 assert.strictEqual(JSON.stringify(disk.convInfo("Film (version Freebox) [abcd1234-1]")), '{"lang":"","at":4}');
 assert.strictEqual(disk.convMark(""), " (version Freebox)");
 assert.strictEqual(disk.convInfo("Film (2010) [abcd1234-1]"), null);
+
+// convertedFor(): the converted copy stands for the original only with its one language selected.
+// download(): a title already on the disk (or asked) never starts a second conversion or Freebox task.
+var copyDir = b64("/Disque dur/PerfPlay/Film (version Freebox, Français) [abcd1234-9]");
+var media = function (lang) { return [{ Part: [{ key: "/f", Stream: [{ streamType: 2, language: lang, selected: true }] }] }]; };
+var dl = load("app/plex/Disk.qml", ["bare", "convMark", "convInfo", "convertedFor", "download"], vm.createContext({
+    Qt: { atob: function (s) { return Buffer.from(s, "base64").toString("utf8"); } },
+    ensure: function () { throw new Error("second download started"); },
+    Plex: {
+        downloadPath: function () { return copyDir; }, state: function () { return { server: { uri: "x" } }; },
+        firstPart: function (it) { return it.Media[0].Part[0]; },
+        selectedStream: function (p) { return p.Stream.filter(function (s) { return s.selected; })[0] || null; }
+    }
+}));
+assert.strictEqual(dl.convertedFor({ ratingKey: "9", Media: media("Français") }), true);
+assert.strictEqual(dl.convertedFor({ ratingKey: "9", Media: media("English") }), false, "English chosen after a French copy");
+var again = "pending";
+dl.download({ ratingKey: "9", Media: media("Français") }, function (e) { again = e; });
+assert.strictEqual(again, null);
 console.log("test_disk_fix: OK");

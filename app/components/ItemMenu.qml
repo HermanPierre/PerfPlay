@@ -15,6 +15,7 @@ Item {
     property var entry: ({})
     property var actions: []
     property Item prev: null        // typed Item: becomes null if that delegate is destroyed meanwhile
+    property Item prevHost: null    // the page's child holding prev (its grid or row list): outlives a model rebuild
     property string message: ""
     property bool busy: false
     property int dlAt: -1           // index of the Freebox download line, -1 when there is none
@@ -72,6 +73,8 @@ Item {
         busy = false;
         gen++;
         prev = Window.activeFocusItem;
+        prevHost = prev;
+        while (prevHost && prevHost.parent !== root.parent) prevHost = prevHost.parent;
         visible = true;
         list.currentIndex = 0;
         list.forceActiveFocus();
@@ -106,9 +109,11 @@ Item {
         gen++;
         busy = false;
         visible = false;
+        // Not parent.forceActiveFocus(): the page's focus child is this menu, so focus would come back here, hidden.
         if (prev) prev.forceActiveFocus();
-        else if (parent) parent.forceActiveFocus();
+        else if (prevHost) prevHost.forceActiveFocus();
         prev = null;
+        prevHost = null;
     }
 
     // Close before pushing (also for extras): close() refocusing the old item would steal focus from the new page.
@@ -220,6 +225,8 @@ Item {
                     color: parent.hot ? "#101014" : "white"
                 }
                 Tick {   // the copy is on the Freebox
+                    color: "#1F6FD6"
+                    icon: "../images/download.png"
                     visible: index === root.dlAt && root.dlState === "ready"
                     anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
                 }

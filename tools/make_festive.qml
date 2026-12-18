@@ -30,7 +30,7 @@ Window {
         [0.025, 12, 3.0], [0.13, 18, 4.0], [0.25, 9, 2.6], [0.375, 16, 3.4], [0.425, 7, 2.4],
         [0.575, 7, 2.4], [0.625, 16, 3.4], [0.75, 9, 2.6], [0.87, 18, 4.0], [0.975, 12, 3.0]
     ]
-    readonly property string out: Qt.resolvedUrl("../app/images/").toString().replace("file://", "")
+    readonly property string out: decodeURIComponent(Qt.resolvedUrl("../app/images/").toString().replace("file://", ""))
     property int saved: 0
     onSavedChanged: if (saved === 3) Qt.quit()
 
