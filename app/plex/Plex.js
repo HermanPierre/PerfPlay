@@ -430,29 +430,36 @@ function selectedStream(part, type) {
     return list.filter(function (s) { return s.selected; })[0] || (type === 2 ? list[0] || null : null);
 }
 
-// The Freebox Player decodes this media as is, subtitles aside; else an offline copy is converted by Plex first.
+// What the Freebox Player cannot decode in this media (subtitles aside), [] = it plays it as is; else an offline copy
+// is converted by Plex first. Short French phrases, shown in the Téléchargements info box.
 // anyNetwork: ignore the relay rule (the offline copy on the Freebox disk does not go through the Plex relay).
-function boxCanPlay(item, anyNetwork) {
-    var m = firstMedia(item), p = firstPart(item);
-    if (!p || !p.key || (server && server.relay && !anyNetwork)) return false;
-    if (DIRECT_CONTAINERS.indexOf(String(m.container || p.container).toLowerCase()) < 0) return false;
+function boxIssues(item, anyNetwork) {
+    var m = firstMedia(item), p = firstPart(item), out = [];
+    if (!p || !p.key) return ["ce fichier (introuvable sur le serveur)"];
+    if (server && server.relay && !anyNetwork) out.push("un serveur Plex en relais");
+    var cont = String(m.container || p.container).toLowerCase();
+    if (DIRECT_CONTAINERS.indexOf(cont) < 0) out.push("le format de fichier " + cont.toUpperCase());
 
     var v = streamsOf(p, 1)[0] || {};
-    var vcodec = String(v.codec || m.videoCodec).toLowerCase();
-    if ((parseInt(v.height || m.height, 10) || 0) > 1080) return false;
+    var vcodec = String(v.codec || m.videoCodec).toLowerCase(), h = parseInt(v.height || m.height, 10) || 0;
+    if (h > 1080) out.push("l'image en " + (h >= 2000 ? "4K" : h + "p"));
     if (vcodec === "h264") {
-        if ((parseInt(v.bitDepth, 10) || 8) > 8 || /10/.test(v.profile || "") || (parseInt(v.level, 10) || 0) > 41)
-            return false;
+        if ((parseInt(v.bitDepth, 10) || 8) > 8 || /10/.test(v.profile || "")) out.push("la vidéo en 10 bits");
+        if ((parseInt(v.level, 10) || 0) > 41) out.push("la vidéo H.264 niveau " + (v.level / 10).toFixed(1));
     } else if (["mpeg2video", "vc1", "mpeg4"].indexOf(vcodec) < 0) {
-        return false;
+        out.push("la vidéo " + codecName(vcodec));
     }
 
-    var a = selectedStream(p, 2);
-    if (a && a !== streamsOf(p, 2)[0]) return false;   // the box cannot switch audio tracks
-    var acodec = String(a ? a.codec : m.audioCodec).toLowerCase();
-    var dtsCore = (acodec === "dca" || acodec === "dts") && !/hd|ma|hra|x/i.test((a && a.profile) || "");
-    return DIRECT_AUDIO.indexOf(acodec) >= 0 || dtsCore;
+    var a = selectedStream(p, 2), all = streamsOf(p, 2);
+    if (a && a !== all[0])   // the box cannot switch audio tracks
+        out.push("la langue choisie, en " + (all.indexOf(a) + 1) + "e piste (elle ne lit que la 1re)");
+    var acodec = String(a ? a.codec : m.audioCodec).toLowerCase(), dts = acodec === "dca" || acodec === "dts";
+    if (DIRECT_AUDIO.indexOf(acodec) < 0 && !(dts && !/hd|ma|hra|x/i.test((a && a.profile) || "")))   // DTS core plays
+        out.push("le son " + codecName(acodec) + (dts ? "-HD" : ""));
+    return out;
 }
+
+function boxCanPlay(item, anyNetwork) { return !boxIssues(item, anyNetwork).length; }
 
 // clientSubs: the app draws text subtitles itself, so only an image subtitle still forces a transcode (burn).
 // converted: the offline copy is the one Plex converted for the box (H.264 + the audio chosen at download time).

@@ -224,6 +224,19 @@ TestCase {
         hi10.Media[0].Part[0].Stream[4].selected = true;
         compare(Plex.canDirectPlay(hi10, true, true, true), false, "converted copy, PGS needs a burn");
         compare(Plex.boxCanPlay(meta("1003"), true), true, "subtitles do not count");
+
+        // The same rules, as the reasons the Téléchargements info box shows.
+        compare(Plex.boxIssues(meta("1001"), true).length, 0);
+        function issues(fn) {
+            var c = JSON.parse(JSON.stringify(m));
+            fn(c.Media[0], c.Media[0].Part[0].Stream);
+            return Plex.boxIssues(c, true).join(" | ");
+        }
+        compare(issues(function (md, s) { s[0].codec = "hevc"; s[0].bitDepth = 10; }), "la vidéo HEVC");
+        compare(issues(function (md, s) { s[0].profile = "high 10"; s[0].level = 51; }), "la vidéo en 10 bits | la vidéo H.264 niveau 5.1");
+        compare(issues(function (md, s) { s[1].selected = false; s[2].selected = true; s[2].profile = "ma"; }),
+                "la langue choisie, en 2e piste (elle ne lit que la 1re) | le son DTS-HD");
+        compare(issues(function (md, s) { s[1].codec = "truehd"; s[0].height = 2160; }), "l'image en 4K | le son TrueHD");
     }
 
     function test_06c_conversion() {

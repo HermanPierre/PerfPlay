@@ -13,6 +13,7 @@ FocusScope {
     property string space: ""
     property var confirm: null      // copy of the row waiting for "OK = supprimer"
     property bool opening: false    // a second OK before PlayerPage shows up would push a second player
+    property var details: null      // yellow-key box of the highlighted copy: {conv, lang, why: [..], null while asking Plex}
 
     anchors.fill: parent
     Component.onCompleted: load()
@@ -87,8 +88,45 @@ FocusScope {
     }
     Timer { id: removeTimer; interval: 1500; onTriggered: page.load() }
 
+    // Why a copy is converted, from the item's streams (Plex.boxIssues); without the server only what the folder says.
+    function showDetails(r) {
+        var self = page, cv = DiskRef.get().convInfo(r.name);
+        var d = { name: cv ? r.name.slice(0, cv.at) : r.name, conv: !!cv, lang: cv ? cv.lang : "", why: cv ? null : [] };
+        details = d;
+        if (!cv) return;
+        var done = function (why) { if (self.alive && self.details === d) self.details = { name: d.name, conv: true, lang: d.lang, why: why }; };
+        if (!r.ratingKey) return done([]);
+        Plex.metadata(r.ratingKey, function (e, m) { done(e || !m ? [] : Plex.boxIssues(m, true)); });
+    }
+    function detailLines(d) {
+        if (!d.conv)
+            return [{ t: d.name, s: true }, { t: "Copie originale", b: true }, { t: "La Freebox lit ce fichier tel quel." },
+                    { t: "•  Sous-titres : toujours au choix" }];
+        var out = [{ t: d.name, s: true }, { t: "Version convertie pour la Freebox", b: true }];
+        if (d.why === null) out.push({ t: "…" });
+        else if (!d.why.length) out.push({ t: "La Freebox ne lit pas l'original tel quel." });
+        else {
+            out.push({ t: "La Freebox ne lit pas :" });
+            d.why.slice(0, 3).forEach(function (w) { out.push({ t: "•  " + w }); });
+        }
+        out.push({ t: "Plex en a fait une copie qu'elle lit." }, { t: "Ce que ça change", b: true, gap: true },
+                 { t: "•  Une seule langue" + (d.lang ? " : " + d.lang : "") }, { t: "•  Sous-titres : toujours au choix" });
+        return out;
+    }
+
     Keys.onPressed: {
         var k = event.key;
+        if (details) {   // any key closes it
+            details = null;
+            event.accepted = true;
+            return;
+        }
+        if ((k === Qt.Key_Info || k === Qt.Key_I) && !confirm && rows.count && list.currentIndex >= 0) {
+            var c = rows.get(list.currentIndex);
+            showDetails({ name: c.name, ratingKey: c.ratingKey });
+            event.accepted = true;
+            return;
+        }
         if (confirm) {
             if (k === Qt.Key_Enter) remove(confirm);
             else if (k === Qt.Key_Back || k === Qt.Key_Escape || k === Qt.Key_Backspace || k === Qt.Key_Menu) confirm = null;
@@ -102,7 +140,9 @@ FocusScope {
     }
 
     Keys.onReturnPressed: {   // runs before onPressed (Qt calls the specific key handler first)
-        if (confirm)
+        if (details)
+            details = null;
+        else if (confirm)
             remove(confirm);
         else if (rows.count && list.currentIndex >= 0 && rows.get(list.currentIndex).info === "")
             play(rows.get(list.currentIndex));
@@ -122,7 +162,7 @@ FocusScope {
     }
     KeyHint {
         anchors { right: parent.right; rightMargin: 60; top: parent.top; topMargin: 48 }
-        keys: [{ key: "ok", text: "lire" }, { key: "green", text: "supprimer" }, { key: "back", text: "retour" }]
+        keys: [{ key: "ok", text: "lire" }, { key: "yellow", text: "infos" }, { key: "green", text: "supprimer" }, { key: "back", text: "retour" }]
     }
 
     ListView {
@@ -132,6 +172,7 @@ FocusScope {
         clip: true
         focus: true
         boundsBehavior: Flickable.StopAtBounds
+        keyNavigationEnabled: page.details === null   // with the info box open, arrows reach the page and close it
         highlightMoveDuration: 0
         highlightResizeDuration: 0
         model: ListModel { id: rows }
@@ -195,6 +236,37 @@ FocusScope {
         text: page.message
         color: "#b4b4bc"; font.pixelSize: 26
         horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
+    }
+
+    Rectangle {   // dims the list under the info box
+        visible: page.details !== null
+        anchors.fill: parent
+        color: "#D0101014"
+    }
+    Rectangle {   // yellow key: why this copy is converted, in a few short lines
+        visible: page.details !== null
+        anchors.centerIn: parent
+        width: Math.min(720, parent.width - 120); height: box.height + 56; radius: 8
+        color: "#202026"; border.color: "#F2C200"; border.width: 2
+        Column {
+            id: box
+            x: 32; y: 28; width: parent.width - 64
+            spacing: 6
+            Repeater {
+                model: page.details ? page.detailLines(page.details) : []
+                Text {
+                    width: box.width
+                    topPadding: modelData.gap ? 14 : 0
+                    text: modelData.t
+                    textFormat: Text.PlainText   // the language comes from the file's tags
+                    wrapMode: Text.Wrap
+                    font.pixelSize: modelData.b ? 28 : modelData.s ? 20 : 24; font.bold: !!modelData.b
+                    color: modelData.b ? "white" : modelData.s ? "#9a9aa4" : "#d0d0d8"
+                    elide: modelData.s ? Text.ElideRight : Text.ElideNone
+                    maximumLineCount: modelData.s ? 1 : 3
+                }
+            }
+        }
     }
 
     Rectangle {   // delete confirmation
