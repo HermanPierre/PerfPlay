@@ -43,7 +43,7 @@ FocusScope {
             color: "white"
             Image { anchors.centerIn: parent; source: "../images/qr-repo.png"; smooth: false }
         }
-        Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; text: "github.com/HermanPierre/PerfPlay"; color: "#b4b4bc"; font.pixelSize: 20 }
+        Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; text: "Lien vers le repo"; color: "#b4b4bc"; font.pixelSize: 20 }
         Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; text: "Open source"; color: "white"; font.pixelSize: 26; font.bold: true }
         Text {
             width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
