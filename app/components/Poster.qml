@@ -11,6 +11,7 @@ Rectangle {
     property real progress: 0   // 0..1, 0 = no bar
     property bool watched: false
     property bool downloaded: false   // a copy is on the Freebox: blue tick, left of the green one
+    property bool downloading: false  // ...still coming (download or Plex conversion): the tick is yellow
     signal imageDone()
 
     width: 150
@@ -53,7 +54,7 @@ Rectangle {
     }
     Tick {   // on the Freebox disk
         visible: root.downloaded
-        color: "#1F6FD6"
+        color: root.downloading ? "#E5A00D" : "#1F6FD6"
         icon: "../images/download.png"
         anchors { top: parent.top; right: root.watched ? seen.left : parent.right; margins: 6 }
     }

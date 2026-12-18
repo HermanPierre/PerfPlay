@@ -1111,6 +1111,7 @@ FocusScope {
                 progress: +modelData.viewOffset && +modelData.duration ? modelData.viewOffset / modelData.duration : 0
                 watched: +modelData.viewCount > 0 && !(+modelData.viewOffset > 0)
                 downloaded: !!Plex.downloadPath(modelData.ratingKey)
+                downloading: Plex.downloadBusy(modelData.ratingKey)
                 Rectangle {   // current episode
                     visible: modelData.ratingKey == page.item.ratingKey
                     x: 6

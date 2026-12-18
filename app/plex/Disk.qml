@@ -17,6 +17,14 @@ QtObject {
     property var sizes: ({})        // bytes of ready copies by path: a finished copy never changes size
     property var adding: ({})       // tags whose converted file is being handed to the Freebox (step())
     readonly property bool available: typeof Shell !== "undefined"
+    // While a copy is still coming, list() each minute turns its badge from yellow to blue once done. Only once
+    // ensure() worked (Home's sync, a page): a refused Freebox must not be asked again every minute.
+    property Timer poll: Timer {
+        interval: 60000
+        repeat: true
+        running: disk.available && disk.root !== ""
+        onTriggered: if (Object.keys(Plex.state().downloading).length) disk.list(function () {})
+    }
 
     function fail(cb) {
         return function (e) { cb(String((e && (e.message || e.value)) || e || "erreur Freebox")); };
@@ -134,6 +142,7 @@ QtObject {
                     var map = Plex.state().downloads, cv = Plex.state().conversions;
                     if (tag) map[tag] = path;
                     Plex.setDownloads(map);
+                    Plex.setDownloading(tag, true);
                     if (c) { cv[tag] = c; Plex.setConversions(cv); }
                     cb(null);
                     keepSubs(item, path);
@@ -290,7 +299,14 @@ QtObject {
                     });
                 });
                 // Ready titles: size = their files (one small listing each, LAN only).
-                var left = out.length + 1, settle = function () { if (--left === 0) cb(null, out); };
+                var left = out.length + 1, settle = function () {
+                    if (--left) return;
+                    var busy = {}, was = Plex.state().downloading;   // yellow badge: still coming, not failed
+                    out.forEach(function (x) { if (x.tag && x.info && x.info.indexOf("Erreur") !== 0) busy[x.tag] = true; });
+                    for (var k in was) if (!busy[k]) Plex.setDownloading(k, false);
+                    for (k in busy) Plex.setDownloading(k, true);
+                    cb(null, out);
+                };
                 out.forEach(function (x) {
                     if (x.tag && Plex.state().conversions[x.tag])
                         return step(x.tag, taskOf[x.path], function (s) {
@@ -390,6 +406,7 @@ QtObject {
                 var x = (t || []).filter(function (x) { return x.download_dir && bare(x.download_dir) === bare(path); })[0];
                 step(Plex.downloadTag(rk), x, function (s) {
                     s = s || (!x || x.status === "done" ? "ready" : x.status === "error" ? "error" : Math.floor((x.rx_pct || 0) / 100) + " %");
+                    Plex.setDownloading(Plex.downloadTag(rk), /%$/.test(s));
                     cb(/^\d+ %$/.test(s) && convertedCopy(rk) ? "converti " + s : s);
                 });
             }, function () { cb("ready"); });

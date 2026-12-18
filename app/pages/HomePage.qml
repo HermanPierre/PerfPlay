@@ -52,7 +52,8 @@ FocusScope {
             sub: m.sub || "",
             search: m.type === "search",
             watched: m.type === "show" ? m.leafCount > 0 && m.viewedLeafCount >= m.leafCount : m.viewCount > 0 && !(m.viewOffset > 0),   // in progress: the bar, not the tick
-            downloaded: (m.type === "movie" || m.type === "episode") && !!Plex.downloadPath(m.ratingKey)
+            downloaded: (m.type === "movie" || m.type === "episode") && !!Plex.downloadPath(m.ratingKey),
+            downloading: Plex.downloadBusy(m.ratingKey)
         };
     }
 
@@ -262,6 +263,7 @@ FocusScope {
             progress: model.progress
             watched: model.watched
             downloaded: model.downloaded
+            downloading: model.downloading
             Component.onCompleted: if (!page.ready && thumb) ++page.imgWait
             onImageDone: if (!page.ready) --page.imgWait
         }

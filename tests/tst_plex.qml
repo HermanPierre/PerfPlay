@@ -258,6 +258,18 @@ TestCase {
         initPlex(keep);
     }
 
+    function test_06d_downloading_badge() {
+        var keep = Plex.state(), tag = Plex.downloadTag("1004");
+        Plex.setDownloading(tag, true);
+        verify(Plex.downloadBusy("1004"), "yellow while the copy comes");
+        verify(!Plex.downloadBusy("1005"));
+        initPlex(Plex.state());
+        verify(Plex.downloadBusy("1004"), "kept across restarts");
+        Plex.setDownloading(tag, false);
+        verify(!Plex.downloadBusy("1004"), "blue once done");
+        initPlex(keep);
+    }
+
     function test_06c_conversion() {
         var c = ok(function (cb) { Plex.convert(meta("1004"), cb); });
         compare(c.q, 1);

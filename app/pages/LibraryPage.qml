@@ -289,6 +289,7 @@ FocusScope {
             thumb: model.thumb
             watched: model.type === "show" ? model.leafCount > 0 && model.viewedLeafCount >= model.leafCount : model.viewCount > 0 && !(model.viewOffset > 0)
             downloaded: (model.type === "movie" || model.type === "episode") && !!Plex.downloadPath(model.ratingKey)
+            downloading: Plex.downloadBusy(model.ratingKey)
         }
     }
 

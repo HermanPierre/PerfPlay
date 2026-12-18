@@ -16,6 +16,7 @@ var pending = [];     // cancel functions of in-flight requests
 var trackPrefs = {};  // profile|showKey -> {a: audio language, s: subtitle language or null = none, f: forced}
 var qualityPrefs = {}; // profile|showKey or profile|movieKey -> quality cap in kb/s chosen in the player
 var downloads = {};   // "<server id, 8 chars>-<ratingKey>" -> base64 folder path of the offline copy (Disk.qml syncs it)
+var downloading = {}; // same tag -> true while the copy is still coming (download or Plex conversion): yellow badge
 var conversions = {}; // same tag -> {q, i, dl} Plex download-queue item still converting (dl: handed to the Freebox)
 var selections = {};  // partId -> {2: audioStreamID, 3: subtitleStreamID} from the last selectStreams()
 
@@ -149,6 +150,7 @@ function init(c) {
     qualityPrefs = cfg.qualityPrefs || {};
     downloads = cfg.downloads || {};
     conversions = cfg.conversions || {};
+    downloading = cfg.downloading || {};
     if (!clientId) {
         clientId = uuid();
         save();
@@ -157,7 +159,8 @@ function init(c) {
 
 function state() {
     return { clientId: clientId, userToken: userToken, server: server, profile: profile, trackPrefs: trackPrefs,
-             qualityPrefs: qualityPrefs, downloads: downloads, conversions: conversions };
+             qualityPrefs: qualityPrefs, downloads: downloads, conversions: conversions,
+             downloading: downloading };
 }
 
 function logout() {
@@ -686,6 +689,12 @@ function fetchCues(item, cb) {
 function downloadTag(rk) { return server && rk ? String(server.machineIdentifier || "").slice(0, 8) + "-" + rk : ""; }
 function downloadPath(rk) { return downloads[downloadTag(rk)] || ""; }
 function setDownloads(map) { downloads = map || {}; save(); }
+function downloadBusy(rk) { return !!downloading[downloadTag(rk)]; }
+function setDownloading(tag, on) {
+    if (!tag || !!downloading[tag] === on) return;
+    if (on) downloading[tag] = true; else delete downloading[tag];
+    save();
+}
 
 // Plex download queue (docs/plex-api.md §6h): the server converts a copy the box cannot play into H.264 + the selected
 // audio, then serves the file. cb(err, {q, i}).
