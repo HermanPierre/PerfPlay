@@ -4,13 +4,12 @@ import "../plex/Plex.js" as Plex
 import "../plex/SubtitleSearch.js" as Subs
 
 // Online subtitles (Plex's "Rechercher des sous-titres"), hidden until open(item). Left/Right: language,
-// Up/Down: result, OK: download it and select it, Back: close. On success: closed(), then done(reloaded item
+// Up/Down: result, OK: download it and select it, Back: close. On success: done(reloaded item
 // with the new subtitle selected server-side and in its Stream flags).
 Item {
     id: root
 
     signal done(var item)
-    signal closed()
 
     property bool alive: true
     property var item: ({})
@@ -46,7 +45,6 @@ Item {
         if (prev) prev.forceActiveFocus();
         else if (parent) parent.forceActiveFocus();
         prev = null;
-        closed();
     }
 
     function say(text, isError) {
@@ -93,12 +91,16 @@ Item {
         var self = root, g = ++gen;
         busy = true;
         say("Téléchargement…");
-        before = Subs.subtitleIds(item);
-        Subs.download(item.ratingKey, s, function (err) {
+        Plex.metadata(item.ratingKey, function (err, m) {   // fresh ids: the page's item misses subtitles installed since it loaded
             if (!self.alive || g !== self.gen) return;
-            if (err) return self.fail(err);
-            self.tries = 0;
-            poll.start();
+            if (err || !m) return self.fail(err || "vide");
+            self.before = Subs.subtitleIds(m);
+            Subs.download(self.item.ratingKey, s, function (err2) {
+                if (!self.alive || g !== self.gen) return;
+                if (err2) return self.fail(err2);
+                self.tries = 0;
+                poll.start();
+            });
         });
     }
 
@@ -172,6 +174,7 @@ Item {
         Text {
             x: 30; y: 60; width: parent.width - 60
             text: root.title()
+            textFormat: Text.PlainText
             color: "#b4b4bc"; font.pixelSize: 24
             elide: Text.ElideRight
         }
@@ -215,6 +218,7 @@ Item {
                 Text {
                     x: 20; y: 7; width: parent.width - 40
                     text: modelData.title || modelData.displayTitle || modelData.language || "?"
+                    textFormat: Text.PlainText   // provider text: rich text would let the box fetch any <img> URL
                     color: cell.hot ? "#101014" : "white"; font.pixelSize: 24
                     elide: Text.ElideRight
                 }
@@ -222,6 +226,7 @@ Item {
                     x: 20; y: 40; spacing: 12
                     Text {
                         text: modelData.providerTitle || ""
+                        textFormat: Text.PlainText
                         color: cell.dim; font.pixelSize: 20
                     }
                     Rectangle {

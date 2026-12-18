@@ -11,7 +11,8 @@ FocusScope {
     property string message: "Chargement…"
     property bool downloading: false
     property string space: ""
-    property var confirm: null      // item waiting for "OK = supprimer"
+    property var confirm: null      // copy of the row waiting for "OK = supprimer"
+    property bool opening: false    // a second OK before PlayerPage shows up would push a second player
 
     anchors.fill: parent
     Component.onCompleted: load()
@@ -26,49 +27,63 @@ FocusScope {
         });
         disk.list(function (err, items) {
             if (!self.alive) return;
-            if (err) { self.message = "Erreur : " + err + "\nOK = réessayer"; return; }
+            if (err) { rows.clear(); self.message = "Erreur : " + err + "\nOK = réessayer"; return; }   // no stale row under the message: OK retries
             var i = list.currentIndex;
             rows.clear();
             items.forEach(function (x) { rows.append(x); });
             list.currentIndex = Math.min(Math.max(i, 0), rows.count - 1);
             self.downloading = items.some(function (x) { return x.info !== "" && x.info.indexOf("Erreur") !== 0; });
             self.message = items.length ? "" : "Aucun téléchargement.\nTouche verte sur un film ou un épisode : « Télécharger sur la Freebox ».";
-            list.forceActiveFocus();
         });
     }
 
-    // A copy linked to its Plex item plays with the item's metadata (episode strip, next episode, progress sent to Plex);
-    // without it (old folder, other server, no internet) it plays as a bare file.
+    // cb(item or null = refused) for a plain {name, ratingKey}. A copy linked to its Plex item plays with the item's metadata
+    // (episode strip, next episode, progress sent to Plex); without it (old folder, other server, no internet) as a bare
+    // file, except under a Plex Home profile: the disk is shared and only the server knows what this profile may see.
+    // shortcut: no admin flag is saved, so the admin profile also needs the server here; save it from ProfilePage if that matters.
+    function resolve(x, cb) {
+        var bare = Plex.state().profile ? null : { title: x.name, type: "local" };
+        var open = function (key) {
+            if (!key) return cb(bare);
+            Plex.metadata(key, function (e, m) { cb(!e && m && m.ratingKey ? m : bare); });
+        };
+        if (x.ratingKey) open(x.ratingKey); else Plex.findEpisode(x.name, function (e, key) { open(key); });   // folder from before the [tag]
+    }
+
     function play(x) {
-        var self = page, name = x.name, rk = x.ratingKey;   // x is a model row: the 5 s refresh may replace it
+        if (opening) return;
+        var self = page, path = x.path;   // x is a model row: the 5 s refresh may replace it
+        opening = true;
         message = "Ouverture…";
-        DiskRef.get().urls(x.path, function (err, urls) {
+        resolve({ name: x.name, ratingKey: x.ratingKey }, function (it) {
             if (!self.alive) return;
-            if (err) { self.message = "Erreur : " + err; return; }
-            var push = function (it) {
+            if (!it) { self.opening = false; self.message = "Ce profil n'a pas accès à ce titre."; return; }
+            DiskRef.get().urls(path, function (err, urls) {
                 if (!self.alive) return;
-                self.message = "";
-                self.stack.push("pages/PlayerPage.qml", { item: it, localUrls: urls });
-            };
-            var open = function (key) {
-                if (!key) return push({ title: name, type: "local" });
-                Plex.metadata(key, function (e, m) { push(!e && m && m.ratingKey ? m : { title: name, type: "local" }); });
-            };
-            if (rk) open(rk); else Plex.findEpisode(name, function (e, key) { open(key); });   // folder from before the [tag]
+                self.opening = false;
+                self.message = err ? "Erreur : " + err : "";
+                if (!err) self.stack.push("pages/PlayerPage.qml", { item: it, localUrls: urls });
+            });
         });
     }
 
-    Timer { interval: 5000; repeat: true; running: page.downloading; onTriggered: page.load() }
+    // Hidden under the player it must not poll Freebox OS; activated() reloads when the page is back on top.
+    Timer { interval: 5000; repeat: true; running: page.downloading && page.visible; onTriggered: page.load() }
 
     function remove(x) {
         var self = page;
         confirm = null;
         message = "Suppression…";
-        DiskRef.get().remove(x, function (err) {
+        var go = function (ok) {
             if (!self.alive) return;
-            if (err) { self.message = "Erreur : " + err; return; }
-            removeTimer.start();   // Freebox OS deletes in the background
-        });
+            if (!ok) { self.message = "Ce profil n'a pas accès à ce titre."; return; }
+            DiskRef.get().remove(x, function (err) {
+                if (!self.alive) return;
+                if (err) { self.message = "Erreur : " + err; return; }
+                removeTimer.start();   // Freebox OS deletes in the background
+            });
+        };
+        if (Plex.state().profile) resolve(x, go); else go(true);   // a profile only deletes what it may see
     }
     Timer { id: removeTimer; interval: 1500; onTriggered: page.load() }
 
@@ -80,7 +95,8 @@ FocusScope {
             else return;
             event.accepted = true;
         } else if ((k === Qt.Key_Menu || k === Qt.Key_M) && rows.count && list.currentIndex >= 0) {
-            confirm = rows.get(list.currentIndex);
+            var r = rows.get(list.currentIndex);   // copied: rows.clear() in the 5 s refresh empties a rows.get() proxy
+            confirm = { name: r.name, path: r.path, tag: r.tag, taskId: r.taskId, ratingKey: r.ratingKey };
             event.accepted = true;
         }
     }

@@ -10,7 +10,6 @@ import argparse
 import colorsys
 import json
 import os
-import random
 import re
 import secrets
 import struct
@@ -375,7 +374,7 @@ def sort_key(title):
 
 
 SORTABLE = {"titleSort", "addedAt", "year", "originallyAvailableAt", "rating", "audienceRating", "userRating",
-            "duration", "lastViewedAt", "episode.addedAt", "unviewedLeafCount", "random"}
+            "duration", "lastViewedAt", "episode.addedAt", "unviewedLeafCount"}
 # Exact params of docs/plex-library-filters.md: movies use unwatched/inProgress, shows the episode-based ones.
 FILTERS = {"unwatched": lambda it: not it.get("viewCount"),
            "inProgress": lambda it: bool(it.get("viewOffset")),
@@ -386,8 +385,6 @@ FILTERS = {"unwatched": lambda it: not it.get("viewCount"),
 def sort_value(it, field):
     if field == "titleSort":
         return sort_key(it["title"])
-    if field == "random":
-        return random.random()
     if field == "episode.addedAt":
         return max(ITEMS[e]["addedAt"] for e in leaves(it["ratingKey"]))
     if field == "unviewedLeafCount":
@@ -469,7 +466,7 @@ class Handler(BaseHTTPRequestHandler):
 
         token = q.get("X-Plex-Token") or self.headers.get("X-Plex-Token")
         if p.startswith("/api/v2/"):
-            home = p in ("/api/v2/user", "/api/v2/resources") or p.startswith("/api/v2/home/")
+            home = p == "/api/v2/resources" or p.startswith("/api/v2/home/")
             need = {USER_TOKEN} | PROFILE_TOKENS if home else None
         elif p == "/identity" or p.startswith("/users/") or "/transcode/universal/session/" in p:
             need = None  # HLS variant/segment URLs are relative to start.m3u8, so they lose its query token
@@ -494,8 +491,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(201, self.pin(pin_id))
         if m := re.fullmatch(r"/api/v2/pins/(\d+)", p):
             return self.send(200, self.pin(int(m[1]))) if int(m[1]) in PINS else self.send(404, {"error": "Not Found"})
-        if p == "/api/v2/user":
-            return self.send(200, {"id": 1, "uuid": "fakeuser", "username": "testeur", "title": "Testeur"})
         if p == "/api/v2/home/users":
             return self.send(200, {"id": 1, "name": "Maison de test", "users": [self.home_user(u) for u in PROFILES]})
         if m := re.fullmatch(r"/api/v2/home/users/(\w+)/switch", p):
@@ -731,8 +726,8 @@ class Handler(BaseHTTPRequestHandler):
             if field not in SORTABLE or not set(mods) <= {"asc", "desc", "nullsLast"}:
                 return self.send(500, {"error": "unknown sort " + spec})  # the real PMS answers 500 too
             items.sort(key=lambda it: sort_value(it, field), reverse="desc" in mods)
-        start = int(q.get("X-Plex-Container-Start") or self.headers.get("X-Plex-Container-Start") or 0)
-        size = q.get("X-Plex-Container-Size") or self.headers.get("X-Plex-Container-Size")
+        start = int(q.get("X-Plex-Container-Start") or 0)
+        size = q.get("X-Plex-Container-Size")
         page = items[start:start + int(size)] if size is not None else items[start:]
         self.send(200, mc(size=len(page), totalSize=len(items), offset=start, Metadata=[view(it) for it in page]))
 

@@ -8,7 +8,7 @@ lecture directe quand la box sait décoder, sinon transcodage par le serveur Ple
 ## Installer (Mac)
 
 ```bash
-brew install qt@5
+brew install qt@5 ffmpeg node   # ffmpeg : vidéos du faux serveur Plex ; node : test des sous-titres
 git clone --recursive https://github.com/HermanPierre/PerfPlay.git && cd PerfPlay
 python3 tools/fbx.py setup
 ```
@@ -39,7 +39,7 @@ Clavier : flèches, Entrée = OK, ⌫ = retour, M = menu, Espace = lecture/pause
 ## Tests
 
 ```bash
-python3 -m unittest tools/test_fbx.py
+python3 -m unittest tools/test_fbx.py tools/test_profile_access.py && node tools/test_subs.js
 python3 tools/fakeplex.py &   # port 32400
 /opt/homebrew/opt/qt@5/bin/qmltestrunner -import sdk/libfbxqml -import sdk/desktop -input tests/
 ```

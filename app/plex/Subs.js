@@ -7,14 +7,15 @@ var ENT = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " " };
 
 // "01:02:03,456", "1:02:03.45", "02:03.456", "01:02:03" → ms, or -1.
 function ms(x) {
-    var m = /(?:(\d+):)?(\d+):(\d+)(?:[.,](\d+))?/.exec(x);
+    var m = /(?:(\d{1,9}):)?(\d{1,9}):(\d{1,9})(?:[.,](\d{1,9}))?/.exec(x);   // bounded: \d+ backtracks quadratically on a long digit run
     if (!m) return -1;
     return ((+m[1] || 0) * 3600 + +m[2] * 60 + +m[3]) * 1000 + (m[4] ? +(m[4] + "00").slice(0, 3) : 0);
 }
 
 function entities(t) {
     return t.indexOf("&") < 0 ? t : t.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, function (all, e) {
-        if (e.charAt(0) !== "#") return ENT[e.toLowerCase()] || all;
+        var k = e.toLowerCase();
+        if (e.charAt(0) !== "#") return ENT.hasOwnProperty(k) ? ENT[k] : all;   // not "&constructor;" from Object.prototype
         var n = e.charAt(1) === "x" || e.charAt(1) === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
         return n > 0 && n < 0x10000 ? String.fromCharCode(n) : "";
     });
@@ -25,7 +26,7 @@ function topAlign(n, legacy) { return legacy ? n >= 5 && n <= 7 : n >= 7 && n <=
 
 // ASS/SSA text with {overrides}: drops drawings (\p1..\p0), reads alignment and \pos; c.top is set in place.
 function assText(raw, c, playResY) {
-    var out = "", draw = 0, last = 0, re = /\{([^}]*)\}/g, m, a;
+    var out = "", draw = 0, last = 0, re = /\{([^{}]*)\}/g, m, a;
     while ((m = re.exec(raw))) {
         if (!draw) out += raw.slice(last, m.index);
         last = re.lastIndex;
@@ -43,13 +44,13 @@ function assText(raw, c, playResY) {
 // SRT/VTT markup: <i> <b> <u> <font> <c.x> <v Name> <00:01.000> and stray {\an8}-style tags (sets c.top).
 function htmlText(raw, c) {
     if (raw.indexOf("{") >= 0)
-        raw = raw.replace(/\{\\([^}]*)\}/g, function (all, o) {
+        raw = raw.replace(/\{\\([^{}]*)\}/g, function (all, o) {
             var a = /an(\d)/.exec(o) || /^a(\d+)/.exec(o);
             if (a) c.top = topAlign(+a[1], a[0].charAt(1) !== "n");
             return "";
         });
     raw = raw.replace(/\\N/g, "\n");
-    return raw.indexOf("<") < 0 ? raw : raw.replace(/<br\s*\/?>/gi, "\n").replace(/<\/?(?:[a-z][^>]*|\d+:[\d:.]+)>/gi, "");
+    return raw.indexOf("<") < 0 ? raw : raw.replace(/<br\s*\/?>/gi, "\n").replace(/<\/?(?:[a-z][^<>]*|\d+:[\d:.]+)>/gi, "");
 }
 
 function finish(c, text) {
@@ -141,7 +142,8 @@ function flatten(cues) {
         var end = Infinity, texts = [], top = true;
         for (j = 0; j < active.length; ++j) {
             end = Math.min(end, active[j].e);
-            if (texts.indexOf(active[j].t) < 0) texts.push(active[j].t);
+            // 3 at most: karaoke fx (one event per syllable) would fill the screen; keeps the earliest, a late translation can drop
+            if (texts.length < 3 && texts.indexOf(active[j].t) < 0) texts.push(active[j].t);
             top = top && active[j].top;
         }
         if (next < cues.length) end = Math.min(end, cues[next].s);

@@ -14,6 +14,7 @@ QtObject {
     property string root: ""        // base64 path of the PerfPlay folder, "" until ensure() succeeded
     property var waiting: []
     property var tried: ({})        // folders from before the [tag] already looked up on Plex this session
+    property var sizes: ({})        // bytes of ready copies by path: a finished copy never changes size
     readonly property bool available: typeof Shell !== "undefined"
 
     function fail(cb) {
@@ -98,8 +99,10 @@ QtObject {
         var t = item.type === "episode"
             ? (item.grandparentTitle || "") + " - S" + pad(item.parentIndex) + "E" + pad(item.index) + " - " + (item.title || "")
             : (item.title || "") + (item.year ? " (" + item.year + ")" : "");
-        return t.replace(/[\/\\:*?"<>|]/g, " ").trim() || "Sans titre";
+        return t.replace(/[\/\\:*?"<>|]/g, " ").replace(/^[\s.]+/, "").trim() || "Sans titre";   // a leading "." would hide the folder in list()
     }
+    // Reads back title(item) + " [tag]" (tag = Plex.downloadTag(ratingKey)); tests: node tools/test_disk_fix.js
+    function parse(name) { var m = name.match(/^(.*) \[(\w+-(\d+))\]$/); return m ? { name: m[1], tag: m[2], rk: m[3] } : { name: name, tag: "", rk: "" }; }
     function pad(n) { n = parseInt(n, 10) || 0; return n < 10 ? "0" + n : "" + n; }
     function bare(b64) { try { return Qt.atob(b64).replace(/\/+$/, ""); } catch (e) { return b64; } }
     function sizeText(bytes) {
@@ -117,7 +120,7 @@ QtObject {
             // " [tag]" links the folder back to its Plex item (player menus, local file preferred from the library).
             folder(root, title(item) + (tag ? " [" + tag + "]" : "")).then(function (dir) {
                 path = dir;
-                // shortcut: the profile's server token sits in the task until list() deletes the finished task.
+                // shortcut: the server token sits in the task until list() deletes it once done (a failed task: until its row is deleted); use a /security/token delegation token once checked on a real PMS.
                 return client.downloads.add.create({ download_url: srv.uri + part.key + "?download=1&X-Plex-Token=" + srv.token,
                                                      download_dir: dir });
             }).then(function () {
@@ -144,9 +147,9 @@ QtObject {
                 var out = (files || []).filter(function (f) { return f.type === "dir" && f.name.charAt(0) !== "."; }).map(function (f) {
                     var t = tasks.filter(function (x) { return x.download_dir && bare(x.download_dir) === bare(f.path); })[0];
                     if (t && t.status === "done") client.downloads(t.id).destroy();
-                    var busy = !!t && t.status !== "done", m = f.name.match(/^(.*) \[(\w+-(\d+))\]$/);
-                    if (m) tags[m[2]] = f.path;
-                    return { name: m ? m[1] : f.name, tag: m ? m[2] : "", ratingKey: m && m[2] === Plex.downloadTag(m[3]) ? m[3] : "",
+                    var busy = !!t && t.status !== "done", p = parse(f.name);
+                    if (p.tag) tags[p.tag] = f.path;
+                    return { name: p.name, tag: p.tag, ratingKey: p.tag === Plex.downloadTag(p.rk) ? p.rk : "",
                              path: f.path, taskId: busy ? t.id : -1, bytes: busy ? (t.size || 0) : 0,
                              info: !busy ? "" : t.status === "error" ? "Erreur (" + (t.error || "?") + ")"
                                  : Math.floor((t.rx_pct || 0) / 100) + " %" };
@@ -169,8 +172,10 @@ QtObject {
                 var left = out.length + 1, settle = function () { if (--left === 0) cb(null, out); };
                 out.forEach(function (x) {
                     if (x.taskId >= 0) return settle();
+                    if (sizes[x.path]) { x.bytes = sizes[x.path]; return settle(); }
                     client.fs.ls(x.path).read().then(function (inner) {
                         x.bytes = (inner || []).reduce(function (n, f) { return n + (f.type === "file" ? (f.size || 0) : 0); }, 0);
+                        if (x.bytes) sizes[x.path] = x.bytes;   // 0 = folder made but task not added yet: ask again
                         settle();
                     }, settle);
                 });
@@ -184,12 +189,13 @@ QtObject {
         ensure(function (err) {
             if (err) return cb(err);
             client.storage.disk.read().then(function (disks) {
-                var want = bare(root), best = null;
+                var want = bare(root) + "/", best = null;
                 (disks || []).forEach(function (d) {
                     (d.partitions || []).forEach(function (pt) {
-                        var path = bare(pt.path || "");
-                        if (!best || (path && want.indexOf(path) === 0 && path.length > best.path.length))
-                            best = { path: path, free: pt.free_bytes || 0, total: pt.total_bytes || 0 };
+                        var path = bare(pt.path || ""), hit = !!path && want.indexOf(path + "/") === 0;
+                        // first partition as fallback, replaced by the longest one that holds the folder
+                        if (!best || (hit && (!best.hit || path.length > best.path.length)))
+                            best = { path: path, hit: hit, free: pt.free_bytes || 0, total: pt.total_bytes || 0 };
                     });
                 });
                 if (best) cb(null, best.free, best.total); else cb("disque introuvable");
@@ -203,6 +209,7 @@ QtObject {
             if (err) return cb(err);
             var rm = function () { return client.fs.rm.create({ files: [x.path] }); }, map = Plex.state().downloads;
             if (x.tag) delete map[x.tag];
+            delete sizes[x.path];
             Plex.setDownloads(map);
             (x.taskId >= 0 ? client.downloads(x.taskId).destroy().then(rm, rm) : rm()).then(function () { cb(null); }, fail(cb));
         });

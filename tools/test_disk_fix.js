@@ -1,0 +1,70 @@
+// Self-test of the offline-copy logic (Disk.qml folder names and space(), DownloadsPage.qml profile gate): node tools/test_disk_fix.js
+var fs = require("fs"), path = require("path"), vm = require("vm"), assert = require("assert");
+
+// Runs the named top-level QML functions of a file in ctx (brace counting: they are plain ES5).
+function load(file, names, ctx) {
+    var src = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
+    names.forEach(function (n) {
+        var i = src.indexOf("\n    function " + n + "("), depth = 0, j;
+        assert(i >= 0, n + " not found in " + file);
+        for (j = src.indexOf("{", i); j < src.length; j++) {
+            if (src[j] === "{") depth++;
+            else if (src[j] === "}" && --depth === 0) break;
+        }
+        vm.runInContext(src.slice(i, j + 1), ctx);
+    });
+    return ctx;
+}
+
+var disk = load("app/plex/Disk.qml", ["title", "pad", "parse", "bare", "space"], vm.createContext({
+    Qt: { atob: function (s) { return Buffer.from(s, "base64").toString("utf8"); } },
+    ensure: function (cb) { cb(null); }, fail: function (cb) { return cb; }
+}));
+
+// The folder name written by download() reads back to the same name, tag and ratingKey.
+[{ type: "movie", title: "Inception", year: 2010 },
+ { type: "movie", title: "...And Justice for All", year: 1979 },
+ { type: "movie", title: "Film [Director's Cut]" },
+ { type: "episode", grandparentTitle: ".hack//SIGN", parentIndex: 1, index: 1, title: "Role Play" },
+ { type: "episode", grandparentTitle: "What If...?", parentIndex: 1, index: 12, title: "What If... Ultron Won?" }
+].forEach(function (it) {
+    var name = disk.title(it), p = disk.parse(name + " [abcd1234-42]");
+    assert(name.charAt(0) !== ".", "leading dot hides the folder: " + name);
+    assert.deepStrictEqual([p.name, p.tag, p.rk], [name, "abcd1234-42", "42"], name);
+});
+assert.strictEqual(disk.title({ type: "movie", title: "..." }), "Sans titre");
+assert.deepStrictEqual(JSON.parse(JSON.stringify(disk.parse("Old folder"))), { name: "Old folder", tag: "", rk: "" });
+
+// space(): the longest partition holding the folder, the first one when none does.
+function b64(s) { return Buffer.from(s, "utf8").toString("base64"); }
+function space(rootPath, parts) {
+    var out = null;
+    disk.root = b64(rootPath);
+    disk.client = { storage: { disk: { read: function () { return { then: function (ok) { ok([{ partitions: parts }]); } }; } } } };
+    disk.space(function (err, free) { out = err || free; });
+    return out;
+}
+var internal = { path: b64("/Disque dur/"), free_bytes: 1 }, usb = { path: b64("/KINGSTON/"), free_bytes: 2 };
+assert.strictEqual(space("/KINGSTON/PerfPlay", [internal, usb]), 2, "USB disk listed after a longer internal name");
+assert.strictEqual(space("/Disque dur/Téléchargements/PerfPlay", [internal, usb]), 1);
+assert.strictEqual(space("/Disque dur 2/PerfPlay", [{ path: b64("/Disque/"), free_bytes: 3 }, { path: b64("/Disque dur 2/"), free_bytes: 4 }]), 4);
+assert.strictEqual(space("/Ailleurs/PerfPlay", [internal, usb]), 1, "no match keeps the first partition");
+
+// DownloadsPage.resolve(): a Plex Home profile never gets a bare file; an account without profiles keeps it.
+function resolve(profile, row, meta) {
+    var out = "pending", ctx = load("app/pages/DownloadsPage.qml", ["resolve"], vm.createContext({ Plex: {
+        state: function () { return { profile: profile }; },
+        metadata: function (k, cb) { meta === "refused" ? cb("Accès refusé : reconnectez-vous à Plex.") : cb(null, { ratingKey: k, title: "M" }); },
+        findEpisode: function (n, cb) { cb(null, ""); }
+    } }));
+    ctx.resolve(row, function (it) { out = it ? it.type || "plex" : null; });
+    return out;
+}
+var tagged = { name: "Film", ratingKey: "2001" }, untagged = { name: "Film", ratingKey: "" };
+assert.strictEqual(resolve("Enfants", tagged, "refused"), null, "restricted profile refused by the server");
+assert.strictEqual(resolve("Enfants", untagged), null, "profile with an unlinked copy");
+assert.strictEqual(resolve("Enfants", tagged, "ok"), "plex");
+assert.strictEqual(resolve("", tagged, "refused"), "local", "no Plex Home: bare file when the server fails");
+assert.strictEqual(resolve("", untagged), "local");
+
+console.log("test_disk_fix: OK");

@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import fbx  # noqa: E402
 
 APP = Path(__file__).resolve().parent.parent / "app"
+LOG = "hello from player\nQML Image: Error transferring http://x/photo?url=a&X-Plex-Token=SECRET123&w=1 - échec\n"
 
 
 def log_port(text):
@@ -40,7 +41,7 @@ class FakePlayer(BaseHTTPRequestHandler):
         # Like the real Player: pull the manifest from the Mac's HTTP server.
         with urllib.request.urlopen(rpc["params"]["manifest_url"]) as r:
             FakePlayer.fetched = json.load(r)
-        result = {"qml_port": 1234, "stdout_port": log_port("hello from player\n"), "stderr_port": log_port("")}
+        result = {"qml_port": 1234, "stdout_port": log_port(LOG), "stderr_port": log_port("")}
         body = json.dumps({"jsonrpc": "2.0", "id": rpc["id"], "result": result}).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
@@ -70,14 +71,15 @@ class Test(unittest.TestCase):
             player.shutdown()
             player.server_close()
         self.assertEqual(FakePlayer.fetched["identifier"], json.loads((APP / "manifest.json").read_text())["identifier"])
-        self.assertEqual(out.getvalue(), "hello from player\n")
+        self.assertEqual(out.getvalue(), LOG.replace("SECRET123", "…"))
 
     def test_desktop_overlay(self):
         with tempfile.TemporaryDirectory() as d:
             fbx.make_desktop_overlay(Path(d))
             qml = (Path(d) / "fbx/application/application.qml").read_text()
             self.assertIn("Qt.quit()", qml)
-            self.assertIn("width: 1280", qml)
+            self.assertIn("width: 1227", qml)
+            self.assertIn("uiHeight: 685", qml)
             self.assertNotIn("Window.FullScreen", qml)
             self.assertTrue((Path(d) / "fbx/application/qmldir").exists())
 

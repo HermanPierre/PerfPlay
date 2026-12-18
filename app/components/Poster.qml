@@ -73,6 +73,7 @@ Rectangle {
         y: root.height + 6
         width: root.width
         text: root.title
+        textFormat: Text.PlainText   // server titles: no rich text (an <img> would be fetched)
         elide: Text.ElideRight
         color: root.activeFocus ? "white" : "#b4b4bc"
         font.pixelSize: 22

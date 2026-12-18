@@ -54,18 +54,11 @@ Application {
 
     Component.onCompleted: {
         var s = store.load();
-        Plex.init({
-            clientId: s.clientId,
-            userToken: s.userToken,
-            server: s.server,
-            profile: s.profile,
-            trackPrefs: s.trackPrefs,
-            downloads: s.downloads,
-            plexTv: arg("plex-tv") || "https://plex.tv",
-            setTimeout: setTimeout,
-            clearTimeout: clearTimeout,
-            save: store.save
-        });
+        s.plexTv = arg("plex-tv") || "https://plex.tv";
+        s.setTimeout = setTimeout;
+        s.clearTimeout = clearTimeout;
+        s.save = store.save;
+        Plex.init(s);
         // Every start with a token asks "Qui regarde ?" on a Plex Home account, even with no server saved yet (a switch
         // saves the profile's token before connecting): never reopen a profile on its own, it may be PIN-protected.
         // ProfilePage goes on to Home (or LoginPage without a server) when there is no Plex Home.

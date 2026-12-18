@@ -81,13 +81,14 @@ FocusScope {
         else if (!list.length)
             rows.remove(i);
         else {
+            var moved = rid === "continue" && String(((lists[rid] || [])[0] || {}).ratingKey) !== String(list[0].ratingKey);
             lists[rid] = list;
             // Fill the nested model in place: replacing the role does not reach an existing delegate.
-            // set() keeps the focused tile after an item menu action (clear() resets the view to the first tile);
-            // "Reprendre" restarts on the item just played.
+            // set() keeps the focused tile after an item menu action or a Back with nothing played;
+            // "Reprendre" restarts on the first tile only when a new item came first (the one just played).
             var m = rows.get(i).rowItems, t = list.map(tile);
-            if (rid === "continue")
-                m.clear();
+            if (moved)
+                rows.setProperty(i, "rowPos", 0);
             if (m.count > t.length)
                 m.remove(t.length, m.count - t.length);
             for (var j = 0; j < t.length; ++j) {
@@ -135,7 +136,7 @@ FocusScope {
                     var disk = DiskRef.get() && DiskRef.get().available
                         ? [{ type: "downloads", title: "Téléchargements", sub: "Disque Freebox" }] : [];
                     fill(rid, err, [{ type: "search", title: "Rechercher", sub: "" }].concat(disk, shown.map(function (s) {
-                        return { type: "section", ratingKey: String(s.key), title: String(s.title || ""),
+                        return { type: "section", ratingKey: String(s.key), title: String(s.title || ""), kind: String(s.type),
                                  sub: s.type === "show" ? "Séries" : "Films" };
                     }), shown.length < secs.length
                         ? [{ type: "all", title: "Toutes les bibliothèques", sub: secs.length + " bibliothèques" }] : []));
@@ -156,11 +157,28 @@ FocusScope {
         else if (m.type === "downloads")
             stack.push("pages/DownloadsPage.qml");
         else if (m.type === "section")
-            stack.push("pages/LibraryPage.qml", { sectionKey: m.ratingKey, title: m.title });
+            stack.push("pages/LibraryPage.qml", { sectionKey: m.ratingKey, title: m.title, kind: m.kind });
         else if (m.type === "movie" || m.type === "episode")
             stack.push("pages/DetailPage.qml", { ratingKey: String(m.ratingKey) });
-        else if (m.type === "show" || m.type === "season")
+        else if (m.type === "show")
             stack.push("pages/ShowPage.qml", { ratingKey: String(m.ratingKey) });
+    }
+
+    // The saved server may have a new LAN IP or token: look it up again on plex.tv, keep the old one if that fails.
+    function reconnect() {
+        var self = page, mid = (Plex.state().server || {}).machineIdentifier;
+        rows.setProperty(findRow("lib"), "rowStatus", loadingText);
+        Plex.listServers(function (err, list) {
+            var s = (list || []).filter(function (x) { return x.machineIdentifier === mid; })[0];
+            if (!self.alive)
+                return;
+            if (!s)
+                return self.load("lib");
+            Plex.connect(s, function () {   // connect() replaces the saved server only on success
+                if (self.alive)
+                    self.load("lib");
+            });
+        });
     }
 
     function accountEntries() {
@@ -173,9 +191,9 @@ FocusScope {
     function openMenu() {
         var r = rows.get(rowsView.currentIndex);
         var m = r && r.rowStatus === "" ? (lists[r.rid] || [])[r.rowPos] : null;
-        if (m && /^(movie|episode|show|season)$/.test(m.type) && itemMenu.item) {
+        if (m && /^(movie|episode|show|season)$/.test(m.type)) {
             menuRid = r.rid;
-            itemMenu.item.open(menuEntry(m, r.rid === "continue"), accountEntries());
+            itemMenu.open(menuEntry(m, r.rid === "continue"), accountEntries());
         } else {
             menu.entries = accountEntries();
             menu.sel = 0;
@@ -199,13 +217,7 @@ FocusScope {
         addRow(1, "continue", "Reprendre");
         load("lib");
         load("continue");
-        hasProfiles = !!Plex.state().profile;
-        var self = page;
-        if (!hasProfiles)
-            Plex.homeUsers(function (err, users) {
-                if (self.alive)
-                    self.hasProfiles = (users || []).length > 1;
-            });
+        hasProfiles = !!Plex.state().profile;   // without a profile, ProfilePage or LoginPage just found fewer than 2 users
     }
 
     Keys.onPressed: {
@@ -326,6 +338,8 @@ FocusScope {
             Keys.onReturnPressed: {
                 if (rowStatus === "")
                     page.open((page.lists[rid] || [])[list.currentIndex]);
+                else if (rowStatus !== page.loadingText && rid === "lib")
+                    page.reconnect();
                 else if (rowStatus !== page.loadingText)
                     page.load(rid);
             }
@@ -371,18 +385,14 @@ FocusScope {
         }
     }
 
-    // Loaded by URL rather than declared: Home keeps working (local menu only) if ItemMenu.qml is missing or broken.
-    Loader {
+    ItemMenu {
         id: itemMenu
         anchors.fill: parent
-        source: "../components/ItemMenu.qml"
-        onLoaded: {
-            item.stack = page.stack;
-            item.changed.connect(page.refreshAfter);
-        }
+        stack: page.stack
+        onChanged: page.refreshAfter()
     }
 
-    // Account menu (library tile or nothing focused, or no ItemMenu).
+    // Account menu (library tile or nothing focused).
     Rectangle {
         id: menu
         property var entries: []

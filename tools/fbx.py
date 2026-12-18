@@ -15,6 +15,7 @@ import functools
 import http.server
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -32,10 +33,11 @@ DESKTOP = ROOT / "sdk" / "desktop"  # windowed override of fbx.application
 PLAYER_PORT = 80
 SSDP = ("239.255.255.250", 1900)
 DEVICE_NT = "fbx:devel"
-# The box's Application is fullscreen and transparent (video plane behind). On the Mac: a 1280x720 window
-# (the surface UiScaler targets), opaque, and Escape quits.
+# The box's Application is fullscreen and transparent (video plane behind). On the Mac: a 1227x685 window laid out
+# at scale 1, the logical size the box gives the app (architecture.md v1.2), opaque, and Escape quits.
 DESKTOP_PATCHES = [
-    ('color: "transparent"', 'color: "black"\n    width: 1280\n    height: 720\n    visible: true'),
+    ('color: "transparent"', 'color: "black"\n    width: 1227\n    height: 685\n    visible: true'),
+    ("id: scaler", "id: scaler\n        uiHeight: 685"),
     ("case Qt.Key_Escape:\n", "case Qt.Key_Escape:\n                    Qt.quit();\n                    break;\n"),
     ("self.visibility = Window.FullScreen", "// windowed on the desktop"),
 ]
@@ -129,9 +131,10 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
 
 
 def pipe(host, port, out):
-    with socket.create_connection((host, port)) as s:
-        while chunk := s.recv(4096):
-            out.write(chunk.decode(errors="replace"))
+    # Whole lines: a UTF-8 char or a token split across recv() chunks stays intact. Qt logs failed image URLs with the token.
+    with socket.create_connection((host, port)) as s, s.makefile(encoding="utf-8", errors="replace") as f:
+        for line in f:
+            out.write(re.sub(r"(X-Plex-Token=)[^&\s]+", r"\1…", line))
             out.flush()
 
 

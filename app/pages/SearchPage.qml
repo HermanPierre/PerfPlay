@@ -63,6 +63,8 @@ FocusScope {
     function open(m) {
         if (m.type === "movie" || m.type === "episode")
             stack.push("pages/DetailPage.qml", { ratingKey: String(m.ratingKey) });
+        else if (m.type === "season")   // ShowPage takes the show's key, opened on that season
+            stack.push("pages/ShowPage.qml", { ratingKey: String(m.parentRatingKey), seasonKey: String(m.ratingKey) });
         else
             stack.push("pages/ShowPage.qml", { ratingKey: String(m.ratingKey) });
     }

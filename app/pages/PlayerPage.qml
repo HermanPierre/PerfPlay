@@ -36,7 +36,6 @@ FocusScope {
     property real holdStart: 0
     property real lastKey: 0
     property int lastKeyCode: 0
-    property int rev: 0             // bumped when item stream flags change (bindings do not see nested changes)
     property bool epOpen: false     // episode strip (Down from the OSD)
     property int epRow: 1           // strip row with focus: 0 buttons, 1 tiles
     property int epBtn: 0
@@ -119,7 +118,7 @@ FocusScope {
     function begin(ms) {
         var self = page, it = item, d = DiskRef.get();
         loadCues();
-        if (local || !d || !Plex.downloadPath(it.ratingKey) || !Plex.canDirectPlay(it, true, drawSubs))
+        if (local || maxKbps || !d || !Plex.downloadPath(it.ratingKey) || !Plex.canDirectPlay(it, true, drawSubs))
             return start(ms);
         var go = function (u) {
             localWait.cb = null;
@@ -216,7 +215,12 @@ FocusScope {
     }
 
     function part() {
-        return ((((item && item.Media) || [])[0] || {}).Part || [])[0] || {};
+        return Plex.firstPart(item) || {};
+    }
+
+    // The current stream has a subtitle burnt in by the server (read the flags: selectStreams has not updated them yet).
+    function burnedIn() {
+        return transcode && !drawSubs && (part().Stream || []).some(function (s) { return s.streamType == 3 && s.selected; });
     }
 
     function buildMenu() {
@@ -272,13 +276,14 @@ FocusScope {
             return start(at);
         }
         var type = tab === 0 ? 2 : 3, pt = part();
-        var burnt = type === 3 && transcode && !drawSubs && menuModel.some(function (m) { return m.current && m.id; });
+        var burnt = type === 3 && burnedIn(), it = item;
         Plex.selectStreams(pt.id, type === 2 ? e.id : undefined, type === 3 ? e.id : undefined, function (err) {
-            if (!alive)
-                return;
+            if (!alive || item !== it)
+                return;   // the next episode started meanwhile: at and pt belong to the previous one
             if (err) {
                 console.log("selectStreams:", err);
                 switchText = "Impossible de changer de piste.";
+                switching = true;   // a position report may have cleared it while the PUT ran
                 return noticeTimer.restart();
             }
             (pt.Stream || []).forEach(function (s) {
@@ -287,7 +292,6 @@ FocusScope {
             });
             if (type === 2) {
                 Plex.rememberTracks(item);
-                rev++;
                 return start(at);
             }
             subtitleChanged(e.id, burnt, at);
@@ -298,7 +302,6 @@ FocusScope {
     // Burn-in on or off restarts through begin(): back on the Freebox copy (or direct play) once the app draws it.
     function subtitleChanged(id, burnt, at) {
         Plex.rememberTracks(item);
-        rev++;
         var burn = !!id && !Plex.textSubtitle(item);   // an image subtitle: the Plex server burns it in
         if (!burn && !burnt) {
             loadCues();   // same stream mode: only the drawn lines change
@@ -364,10 +367,10 @@ FocusScope {
     }
 
     function commitSeek() {
-        if (!alive || !p || seekTarget < 0)
-            return;
         var t = seekTarget;
-        seekTarget = -1;
+        seekTarget = -1;   // also with no session: a stale target would freeze the OSD time and stop the watchdog
+        if (!alive || !p || t < 0)
+            return;
         if (transcode) {
             start(t, p.protocol);
         } else {
@@ -660,12 +663,13 @@ FocusScope {
         onPositionChanged: {
             if (!page.alive || position <= 0)
                 return;
-            // position() lags behind seek(): keep the target until we are closer to it than to the start point
-            if (page.seekFrom >= 0 && Math.abs(position - page.pendingSeek) * 2 <= Math.abs(page.seekFrom - page.pendingSeek)) {
+            // position() lags behind seek(): keep the target until closer to it than to the start point (5 s min: ~1 Hz reports)
+            if (page.seekFrom >= 0 && Math.abs(position - page.pendingSeek) * 2 <= Math.max(10000, Math.abs(page.seekFrom - page.pendingSeek))) {
                 page.pendingSeek = -1;
                 page.seekFrom = -1;
             }
-            page.switching = false;
+            if (!noticeTimer.running)   // an error notice stays its 3 s
+                page.switching = false;
             if (page.transcode && !page.latched) {
                 page.addOffset = position < page.p.offsetMs - 5000;
                 page.latched = true;
@@ -748,7 +752,7 @@ FocusScope {
     Timer {   // next-episode countdown
         interval: 1000
         repeat: true
-        running: page.alive && page.upNext !== null && !page.menuOpen && !page.epOpen && !page.failed
+        running: page.alive && page.upNext !== null && !page.menuOpen && !page.epOpen && !subSearch.visible && !page.failed
             && player.playbackState !== MediaPlayer.PausedState
         onTriggered: if (--page.upCount <= 0) page.playEpisode(page.upNext)
     }
@@ -782,6 +786,7 @@ FocusScope {
             font.pixelSize: 30
             font.bold: true
             elide: Text.ElideRight
+            textFormat: Text.PlainText   // titles come from the server or file names: no rich text (<img> fetches URLs)
             text: !page.item ? "" : (page.item.grandparentTitle ? page.item.grandparentTitle + " · " : "") + (page.item.title || "")
         }
         Text {
@@ -902,6 +907,7 @@ FocusScope {
                     wrapMode: Text.Wrap
                     maximumLineCount: 2
                     elide: Text.ElideRight
+                    textFormat: Text.PlainText
                     color: parent.activeFocus ? "white" : "#b4b4bc"
                     font.pixelSize: 22
                     text: (modelData.index ? modelData.index + ". " : "") + (modelData.title || "")
@@ -933,6 +939,7 @@ FocusScope {
             Text {
                 width: parent.width
                 elide: Text.ElideRight
+                textFormat: Text.PlainText
                 color: "white"
                 font.pixelSize: 24
                 font.bold: true
@@ -1010,6 +1017,7 @@ FocusScope {
                     width: parent.width - 32
                     anchors.verticalCenter: parent.verticalCenter
                     elide: Text.ElideRight
+                    textFormat: Text.PlainText   // track names come from the file's tags
                     font.pixelSize: 24
                     font.bold: modelData.current === true
                     color: row.ListView.isCurrentItem ? "black" : modelData.current === true ? "#E5A00D" : "white"
@@ -1031,9 +1039,8 @@ FocusScope {
         anchors.fill: parent
         onDone: {
             var found = item, cur = page.part();   // signal argument "item" = reloaded metadata
-            var np = (((found.Media || [])[0] || {}).Part || [])[0] || {};
-            var burnt = page.transcode && !page.drawSubs
-                && (cur.Stream || []).some(function (s) { return s.streamType == 3 && s.selected; });
+            var np = Plex.firstPart(found) || {};
+            var burnt = page.burnedIn();
             cur.Stream = np.Stream || cur.Stream;
             var sel = (cur.Stream || []).filter(function (s) { return s.streamType == 3 && s.selected; })[0];
             page.switchText = "Changement de piste…";

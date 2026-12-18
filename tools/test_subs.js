@@ -99,5 +99,5 @@ assert.strictEqual(n1, 2000);
 assert.strictEqual(n2, 2000);
 var hint = 0;
 for (var t = 0; t < 6000000; t += 600) hint = Subs.at(list, t, hint).i;
-assert.ok(dt < 1000, "parse too slow: " + dt + " ms");
+assert.ok(dt < 100, "parse too slow: " + dt + " ms");
 console.log("test_subs: all passed (2000-cue SRT + 4000-line ASS parsed in " + dt + " ms)");

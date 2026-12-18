@@ -1,7 +1,8 @@
 import QtQuick 2.7
 
-// Persists {clientId, userToken, server, profile} as one JSON string. Persistence on the box is undocumented, so the
-// backend is the first that loads: Qt.labs.settings, then fbx.application Settings, then this object (memory).
+// Persists Plex.state() as one JSON string, handed back as is (Plex.init applies the defaults). Persistence on the
+// box is undocumented, so the backend is the first that loads: Qt.labs.settings, then fbx.application Settings,
+// then this object (memory).
 QtObject {
     id: store
 
@@ -35,10 +36,7 @@ QtObject {
         } catch (e) {
             console.log("Store: invalid saved state, ignored");
         }
-        s = s || {};
-        return { clientId: s.clientId || "", userToken: s.userToken || "", server: s.server || null,
-                 profile: s.profile || "", trackPrefs: s.trackPrefs || {},
-                 downloads: s.downloads || {} };
+        return s && typeof s === "object" ? s : {};
     }
 
     function save(obj) {

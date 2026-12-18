@@ -36,14 +36,17 @@ FocusScope {
         Plex.metadata(ratingKey, function (err, m) {
             if (!self.alive) return;
             if (err || !m) return fail(err || "vide", load);
+            var first = !item.ratingKey;
             item = m;
             message = "";
             retry = null;
             dlState = Plex.downloadPath(m.ratingKey) ? "ready" : "";
             refresh();
             if (dlState && DiskRef.get()) refreshDl();
-            buttons.currentIndex = 0;
-            buttons.forceActiveFocus();
+            if (first || buttons.activeFocus) {   // not while the picker, a panel or a pushed page has the focus
+                buttons.currentIndex = 0;
+                buttons.forceActiveFocus();
+            }
             Plex.applyShowTracks(m, function (e2, changed) {   // same languages as the last episode of this show
                 if (self.alive && changed && self.item === m) self.refresh();
             });
@@ -68,12 +71,6 @@ FocusScope {
         return [/^\d+$/.test(r) ? r + "p" : r.toUpperCase(), size, String(m.videoCodec || "").toUpperCase(),
                 (String(m.audioCodec || "").toUpperCase() + " " + ch).trim()].filter(Boolean).join(" · ");
     }
-    function streams(type) {
-        return (part.Stream || []).filter(function (s) { return s.streamType == type; });
-    }
-    function selected(type) {
-        return streams(type).filter(function (s) { return s.selected; })[0] || (type === 2 ? streams(2)[0] : null);
-    }
     function trackName(s) { return s.displayTitle || s.language || s.codec || "?"; }
 
     // Like the green menu: download, then the button shows the progress and leads to Téléchargements.
@@ -82,16 +79,24 @@ FocusScope {
             return stack.push("pages/DownloadsPage.qml");
         var self = page, it = item;
         message = "Envoi à la Freebox…";
+        setDl("…");   // a second OK opens Téléchargements instead of creating a second task
         DiskRef.get().download(it, function (err) {
             if (!self.alive) return;
-            if (err) return self.fail(err, self.download);
+            if (err) {
+                if (self.item === it) self.setDl("");
+                return self.fail(err, self.download);
+            }
             self.message = "";
             if (self.item === it) self.setDl("0 %");
         });
     }
+    // Only the download button's label: a refresh() would rebuild every button and re-wrap the summary every 2 s.
     function setDl(state) {
+        if (state === dlState) return;
         dlState = state;
-        refresh();
+        var n = buttonModel.count - 1;
+        if (n >= 0 && buttonModel.get(n).act === "download")
+            buttonModel.setProperty(n, "label", DiskRef.get().label(state, Number(part.size) || 0));
     }
     function refreshDl() {
         var self = page, it = item;
@@ -99,7 +104,7 @@ FocusScope {
     }
 
     function refresh() {
-        var off = parseInt(item.viewOffset) || 0, a = selected(2), s = selected(3), i = buttons.currentIndex;
+        var off = parseInt(item.viewOffset) || 0, a = Plex.selectedStream(part, 2), s = Plex.selectedStream(part, 3), i = buttons.currentIndex;
         buttonModel.clear();
         if (off) buttonModel.append({ act: "resume", label: "Reprendre à " + clock(off) });
         buttonModel.append({ act: "start", label: off ? "Lire depuis le début" : "Lire" });
@@ -113,11 +118,11 @@ FocusScope {
     }
 
     function openPicker(kind) {
-        var list = streams(kind === "audio" ? 2 : 3), cur = 0;
+        var t = kind === "audio" ? 2 : 3, list = Plex.streamsOf(part, t), sel = Plex.selectedStream(part, t), cur = 0;
         pickModel.clear();
         if (kind === "subs") pickModel.append({ sid: "0", label: "Aucun" });
         for (var i = 0; i < list.length; ++i) {
-            if (list[i].selected) cur = pickModel.count;
+            if (list[i] === sel) cur = pickModel.count;
             pickModel.append({ sid: String(list[i].id), label: trackName(list[i]) });
         }
         if (kind === "subs") pickModel.append({ sid: "search", label: "Rechercher des sous-titres…" });
@@ -141,19 +146,14 @@ FocusScope {
     }
 
     function choose(kind, sid) {
-        var a = selected(2), s = selected(3);
-        var audio = kind === "audio" ? sid : a ? String(a.id) : "";
-        var sub = kind === "subs" ? sid : s ? String(s.id) : "0";
+        var type = kind === "audio" ? 2 : 3;
         closePicker();
         var self = page;
-        Plex.selectStreams(part.id, audio, sub, function (err) {
+        Plex.selectStreams(part.id, type === 2 ? sid : undefined, type === 3 ? sid : undefined, function (err) {
             if (!self.alive) return;
             if (err) return fail(err, function () { choose(kind, sid); });
             // Mirror the server-side choice locally so Plex.canDirectPlay(item) sees it.
-            (part.Stream || []).forEach(function (st) {
-                if (st.streamType == 2) st.selected = String(st.id) === audio;
-                if (st.streamType == 3) st.selected = String(st.id) === sub;
-            });
+            Plex.streamsOf(part, type).forEach(function (st) { st.selected = String(st.id) === sid; });
             Plex.rememberTracks(item);
             message = "";
             retry = null;
@@ -230,6 +230,7 @@ FocusScope {
         Text {
             width: parent.width
             text: item.summary || ""
+            textFormat: Text.PlainText   // server text: rich text would let the box fetch any <img> URL
             color: "white"; font.pixelSize: 22
             // fewer summary lines when there are more buttons, so the last button stays on screen (685 px tall)
             wrapMode: Text.WordWrap; maximumLineCount: Math.max(2, 8 - buttonModel.count); elide: Text.ElideRight
@@ -266,6 +267,7 @@ FocusScope {
             Text {
                 x: 20; width: parent.width - 40; anchors.verticalCenter: parent.verticalCenter
                 text: label; font.pixelSize: 24; elide: Text.ElideRight
+                textFormat: Text.PlainText   // track names come from the file's tags
                 color: parent.hot ? "#101014" : "white"
             }
         }

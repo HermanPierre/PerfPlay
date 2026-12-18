@@ -12,13 +12,16 @@ FocusScope {
     anchors.fill: parent
 
     Component.onDestruction: alive = false
-    Component.onCompleted: {
+    Component.onCompleted: load()
+
+    function load() {
         var self = page;
+        status = "Chargement…";
         Plex.sections(function (err, secs) {
             if (!self.alive)
                 return;
             libs = err ? [] : secs || [];
-            status = err ? "Impossible de charger les bibliothèques" : libs.length ? "" : "Aucune bibliothèque";
+            status = err ? "Impossible de charger les bibliothèques — OK = réessayer" : libs.length ? "" : "Aucune bibliothèque";
             list.forceActiveFocus();
         });
     }
@@ -68,7 +71,9 @@ FocusScope {
         Keys.onReturnPressed: {
             var s = page.libs[currentIndex];
             if (s)
-                page.stack.push("pages/LibraryPage.qml", { sectionKey: String(s.key), title: String(s.title || "") });
+                page.stack.push("pages/LibraryPage.qml", { sectionKey: String(s.key), title: String(s.title || ""), kind: String(s.type) });
+            else if (page.status.indexOf("OK") >= 0)
+                page.load();
         }
     }
 

@@ -152,6 +152,15 @@ TestCase {
         compare(last.items.length, first.totalSize - 100);
         verify(logged(function (e) { return e.query["X-Plex-Container-Start"] === "100"; }));
 
+        // Shows filter on their episodes: plain "unwatched" would keep every show (shows have no viewCount).
+        var shows = ok(function (cb) { Plex.sectionItems("2", 0, 50, cb, { type: "show" }); });
+        verify(ok(function (cb) { Plex.sectionItems("2", 0, 50, cb, { type: "show", filters: { unwatched: true } }); }).totalSize
+               < shows.totalSize, "Non vus on shows");
+        verify(logged(function (e) { return e.query.unwatchedLeaves === "1" && e.query.type === "2"; }));
+        var byYear = ok(function (cb) { Plex.sectionItems("1", 0, 50, cb, { type: "movie", sort: "year:desc" }); }).items;
+        verify(byYear.every(function (m, i) { return !i || byYear[i - 1].year >= m.year; }), "year:desc");
+        verify(ok(function (cb) { Plex.filterValues("1", "genre", "movie", cb); }).length > 0);
+
         compare(ok(function (cb) { Plex.recentlyAdded("1", cb); }).length, 30);
         var cw = ok(function (cb) { Plex.continueWatching(cb); });
         verify(cw.some(function (m) { return m.ratingKey === "1004" && m.viewOffset > 0; }));
@@ -443,6 +452,10 @@ TestCase {
         ok(function (cb) { Plex.switchUser(kids.uuid, "", cb); });
         compare(Plex.state().profile, "Enfants");
         verify(Plex.state().userToken !== s.userToken, "one token per profile");
+        var es = ok(function (cb) { Plex.listServers(cb); })[0];
+        compare(ok(function (cb) { Plex.connect(es, cb); }).token, "fake-server-token-fakeenfants", "the profile's own server token");
+        compare(ok(function (cb) { Plex.sections(cb); }).map(function (x) { return String(x.key); }).join(), "1", "its library only");
+        fails(function (cb) { Plex.metadata("2001", cb); });
 
         s = Plex.state();
         var down = base + "/down";   // plex.tv failing (404); a closed port hangs Qt's XHR until the 10 s timeout
@@ -456,15 +469,17 @@ TestCase {
         compare(gate(), "", "last profile");
         initPlex({ clientId: s.clientId, userToken: s.userToken, server: srv, profile: "", plexTv: down });
         compare(gate(), "pages/HomePage.qml", "an account without profiles still starts offline");
+        initPlex({ clientId: s.clientId, userToken: s.userToken, server: srv, profile: "Ado", plexTv: base });
+        compare(gate(), "", "plex.tv up: the saved PIN profile asks again");
         initPlex({ clientId: s.clientId, userToken: s.userToken, server: null, profile: s.profile });
     }
 
-    // Opens ProfilePage on the current Plex state: the page it clears the stack to, or "" if it stays on its error.
+    // Opens ProfilePage on the current Plex state: the page it clears the stack to, or "" if it stays on its error or chooser.
     function gate() {
         var to = { url: "" };
         var page = createTemporaryObject(Qt.createComponent("../app/pages/ProfilePage.qml"), tc,
                                          { stack: { clear: function (u) { to.url = u; } } });
-        tryVerify(function () { return to.url || page.failed; }, 5000);
+        tryVerify(function () { return to.url || page.failed || page.users.length > 1; }, 5000);
         return to.url;
     }
 

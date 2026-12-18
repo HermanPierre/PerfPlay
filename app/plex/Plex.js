@@ -390,8 +390,9 @@ function search(query, cb) {
 function findEpisode(name, cb) {
     var m = String(name || "").match(/^(.*) - S(\d+)E(\d+) - /), clean = function (t) { return String(t || "").replace(/[\/\\:*?"<>|]/g, " ").trim(); };
     if (!m) return cb(null, "");
-    search(m[1], function (err, list) {
-        var show = (list || []).filter(function (x) { return x.type === "show" && clean(x.title) === m[1]; })[0];
+    var want = m[1].trim();   // "What If...?" was saved as "What If... " (the ? became a space)
+    search(want, function (err, list) {
+        var show = (list || []).filter(function (x) { return x.type === "show" && clean(x.title) === want; })[0];
         if (err || !show) return cb(err, "");
         children(show.ratingKey, function (e2, seasons) {
             var se = (seasons || []).filter(function (x) { return +x.index === +m[2]; })[0];
@@ -599,7 +600,7 @@ function selectStreams(partId, audioStreamID, subtitleStreamID, cb) {
 // Language choice per show and profile: episode 2 starts with the audio and subtitles picked on episode 1.
 // shortcut: one entry per show kept forever (a few bytes each), prune if the saved state ever gets big.
 function streamLang(s) { return s.languageCode || s.language || ""; }
-function partStreams(item) { return (((((item || {}).Media || [])[0] || {}).Part || [])[0] || {}).Stream || []; }
+function partStreams(item) { return (firstPart(item) || {}).Stream || []; }
 function prefKey(item) {
     return item && item.type === "episode" && item.grandparentRatingKey ? profile + "|" + item.grandparentRatingKey : "";
 }
@@ -616,9 +617,9 @@ function rememberTracks(item) {
 // cb(err, changed): selects the remembered languages on this episode (server side, like selectStreams)
 // and mirrors them on item's streams. No request when the episode already matches.
 function applyShowTracks(item, cb) {
-    var p = trackPrefs[prefKey(item)], part = ((((item || {}).Media || [])[0] || {}).Part || [])[0], st = partStreams(item);
+    var p = trackPrefs[prefKey(item)], part = firstPart(item), st = partStreams(item);
     if (!p || !part) return cb(null, false);
-    var of = function (type) { return st.filter(function (s) { return s.streamType == type; }); };
+    var of = function (type) { return streamsOf(part, type); };
     var curA = of(2).filter(function (s) { return s.selected; })[0], curS = of(3).filter(function (s) { return s.selected; })[0];
     var a = p.a && (!curA || streamLang(curA) !== p.a) ? of(2).filter(function (s) { return streamLang(s) === p.a; })[0] : null;
     var want = p.s === null ? null

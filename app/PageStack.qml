@@ -7,7 +7,6 @@ FocusScope {
     id: root
 
     property var pages: []
-    readonly property int depth: pages.length
     readonly property Item current: pages.length ? pages[pages.length - 1] : null
 
     // Components may load asynchronously (over HTTP when run from tools/fbx.py run).
@@ -62,15 +61,6 @@ FocusScope {
         var old = pages;
         pages = [];
         old.forEach(function (p) { p.destroy(); });
-        push(url, props);
-    }
-
-    function replace(url, props) {
-        if (!pages.length)
-            return push(url, props);
-        var old = pages[pages.length - 1];
-        pages = pages.slice(0, -1);
-        old.destroy();
         push(url, props);
     }
 

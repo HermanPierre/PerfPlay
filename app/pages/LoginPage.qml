@@ -83,6 +83,9 @@ FocusScope {
     function checkProfiles() {
         wait("Recherche des profils…");
         Plex.homeUsers(guard(function (err, users) {
+            // 400/404 = account without Plex Home; any other error must not read as "no profiles" (admin PIN skipped)
+            if (err && !/introuvable|code 400/.test(String(err)))
+                return fail("Impossible de charger les profils.\n" + err, checkProfiles);
             if ((users || []).length > 1)
                 stack.clear("pages/ProfilePage.qml");
             else

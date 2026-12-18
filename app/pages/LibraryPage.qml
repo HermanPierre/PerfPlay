@@ -14,7 +14,7 @@ FocusScope {
     property string status: ""
     property int gen: 0         // bumped by every sort/filter change: answers of an older one are dropped
 
-    // Library kind, learnt from the first item (Home passes only key and title): shows have no duration sort nor decade.
+    // Library kind ("movie" | "show"), passed by Home and LibrariesPage: shows have no duration sort nor decade.
     property string kind: ""
     property string sortField: "titleSort"
     property string sortDir: "asc"
@@ -70,8 +70,6 @@ FocusScope {
             }
             status = "";
             var list = (res && res.items) || [];
-            if (!kind && list.length)
-                kind = String(list[0].type) === "show" ? "show" : "movie";
             if (list.length)
                 items.append(list.map(entry));   // one insert for the whole page, not 50
             total = list.length ? Math.max(parseInt(res.totalSize, 10) || 0, items.count) : items.count;
@@ -111,9 +109,9 @@ FocusScope {
     }
 
     function open(e) {
-        if (e.type === "movie" || e.type === "episode")
+        if (e.type === "movie")
             stack.push("pages/DetailPage.qml", { ratingKey: e.ratingKey });
-        else if (e.type === "show" || e.type === "season")
+        else if (e.type === "show")
             stack.push("pages/ShowPage.qml", { ratingKey: e.ratingKey });
     }
 
@@ -197,7 +195,7 @@ FocusScope {
     }
 
     Keys.onReturnPressed: {
-        if (status !== "" && !busy && items.count === 0 && status.indexOf("OK") >= 0)
+        if (!busy && status.indexOf("OK") >= 0)   // also when a later page failed: OK retries, not opens the poster
             more();
         else if (grid.activeFocus && grid.currentIndex >= 0)
             open(items.get(grid.currentIndex));

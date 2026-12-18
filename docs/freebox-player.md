@@ -119,7 +119,7 @@ Free's own player OSD also handles `Key_Help` (toggle info panel) and `Key_Retur
 - Qt 5.15 implies a maximum of `QtQuick 2.15` / `QtMultimedia 5.15` (**UNVERIFIED** on the box). The highest imports the samples use are `QtQuick 2.7` and `QtGraphicalEffects 1.12` (`screensaver/bouncing.qml:1,4`).
 - ES6 `let` works on the box (`miniplay/miniplay.qml:9`). **UNVERIFIED** whether QtQuick.Controls 2 is installed.
 
-**Memory and layout**: 1 GB RAM is shared with video decode (§4). The local `UiScaler` lays out at **720 px logical height** and scales to the screen (`application/ui_scaler.qml:8-12`). No official image-cache, texture or GridView limit was found (**UNVERIFIED**).
+**Memory and layout**: 1 GB RAM is shared with video decode (§4). The local `UiScaler` lays out at **720 px logical height** and scales to the screen (`application/ui_scaler.qml:8-12`). On the box the app gets **1227×685** logical px (architecture.md v1.2); `fbx.py local` lays out at that size. No official image-cache, texture or GridView limit was found (**UNVERIFIED**).
 
 **Poster grid pattern**: `Image { asynchronous: true; fillMode: Image.PreserveAspectCrop; opacity: status == Image.Ready }` in a GridView delegate with 134x193 cells (`appletrailers/main.qml:32-52`). Recommended, not tested on the box: set `sourceSize` to the cell size, and ask Plex for thumbnails already resized to it.
 

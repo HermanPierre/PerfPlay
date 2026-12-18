@@ -174,10 +174,11 @@ FocusScope {
 
         Keys.onPressed: {
             if (event.key >= Qt.Key_0 && event.key <= Qt.Key_9) {
-                if (pin.length < 4)
+                if (pin.length < 4) {   // a 4th digit sends once: extra digits while plex.tv answers are ignored
                     pin += String(event.key - Qt.Key_0);
-                if (pin.length === 4)
-                    page.doSwitch(chosen, pin);
+                    if (pin.length === 4)
+                        page.doSwitch(chosen, pin);
+                }
                 event.accepted = true;
             } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Backspace) {
                 pin = pin.slice(0, -1);
