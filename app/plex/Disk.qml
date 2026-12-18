@@ -136,11 +136,64 @@ QtObject {
                     Plex.setDownloads(map);
                     if (c) { cv[tag] = c; Plex.setConversions(cv); }
                     cb(null);
+                    keepSubs(item, path);
                 }, function (e2) {
                     if (c) Plex.endConversion(c);
                     fail(cb)(e2);
                 });
             });
+        });
+    }
+
+    // The text subtitles go with the copy, one "Sous-titres - <label> [<stream id>]" folder each ("+": the one selected
+    // when downloading), so they play without the Plex server; best effort, a failure only logs.
+    function keepSubs(item, dir) {
+        Plex.subtitleFiles(item, function (subs) {
+            subs.forEach(function (s) {
+                var name = "Sous-titres - " + String(s.label).replace(/[\/\\:*?"<>|\[\]]/g, " ").replace(/\s+/g, " ").trim();
+                folder(dir, name + " [" + s.id + (s.chosen ? "+" : "") + "]").then(function (sd) {
+                    return client.downloads.add.create({ download_url: s.url, download_dir: sd });
+                }).fail(function () { console.log("Disk: subtitle", s.id, "not added"); });
+            });
+        });
+    }
+
+    // cb([{id, label, chosen, path}]) of the subtitles kept in a copy's folder (keepSubs), [] if none or no disk.
+    function subs(dirPath, cb) {
+        ensure(function (err) {
+            if (err) return cb([]);
+            client.fs.ls(dirPath).read().then(function (files) {
+                cb((files || []).map(function (f) {
+                    var m = f.type === "dir" && f.name.match(/^Sous-titres - (.*) \[(\d+)(\+?)\]$/);
+                    return m ? { id: m[2], label: m[1], chosen: !!m[3], path: f.path } : null;
+                }).filter(function (x) { return x; }));
+            }, function () { cb([]); });
+        });
+    }
+
+    // cb(text, "" if unreadable) of a kept subtitle (a subs() path), through a 10 min share link like the video.
+    function subText(subPath, cb) {
+        ensure(function (err) {
+            if (err) return cb("");
+            client.fs.ls(subPath).read().then(function (files) {
+                var f = (files || []).filter(function (x) { return x.type === "file"; })[0];
+                if (!f) return new Rest.Failure("file", "Sous-titre pas encore téléchargé");
+                return client.share_link.create({ path: f.path, expire: Math.floor(Date.now() / 1000) + 600 });
+            }).then(function (s) {
+                var left = shareUrls(s);
+                var next = function () {
+                    var u = left.shift();
+                    if (!u) return cb("");
+                    var x = new XMLHttpRequest();
+                    x.onreadystatechange = function () {
+                        if (x.readyState !== XMLHttpRequest.DONE) return;
+                        if (x.status === 200 && x.responseText) cb(x.responseText); else next();
+                    };
+                    x.open("GET", u);
+                    x.send();
+                };
+                next();
+            }, function () { cb(""); });
         });
     }
 
@@ -202,6 +255,12 @@ QtObject {
             var tasks = [];
             client.downloads.read().then(function (t) {
                 tasks = t || [];
+                var top = bare(root) + "/";
+                tasks.forEach(function (x) {   // subtitle tasks (one folder deeper): their url holds the token, like the video's
+                    var d = bare(x.download_dir || "");
+                    if (d.indexOf(top) === 0 && d.slice(top.length).indexOf("/") > 0 && (x.status === "done" || x.status === "error"))
+                        client.downloads(x.id).destroy();
+                });
                 return client.fs.ls(root).read();
             }).then(function (files) {
                 var tags = {}, taskOf = {};
@@ -298,17 +357,22 @@ QtObject {
                 if (!v) return new Rest.Failure("file", "Fichier pas encore téléchargé");
                 return client.share_link.create({ path: v.path, expire: Math.floor(Date.now() / 1000) + 6 * 3600 });
             }).then(function (s) {
-                // LAN addresses first (they work without internet), the public URL last (seen working on the box).
-                var out = [], lan = "http://mafreebox.freebox.fr";
-                var m = String(s.fullurl || "").match(/^https?:\/\/[^\/]+(\/.*)$/);
-                if (m) out.push(lan + m[1]);
-                out.push(lan + "/share/" + s.token + "/" + encodeURIComponent(s.name || ""));
-                out.push(lan + "/api/v4/share/" + s.token + "/");
-                if (s.fullurl) out.push(s.fullurl);
+                var out = shareUrls(s);
                 console.log("Disk: share link candidates", out.length);
                 cb(null, out);
             }, function (e) { fail(function (m) { cb(m, []); })(e); });
         });
+    }
+
+    // URLs of a share link: LAN addresses first (they work without internet), the public URL last (seen working on the box).
+    function shareUrls(s) {
+        var out = [], lan = "http://mafreebox.freebox.fr";
+        var m = String(s.fullurl || "").match(/^https?:\/\/[^\/]+(\/.*)$/);
+        if (m) out.push(lan + m[1]);
+        out.push(lan + "/share/" + s.token + "/" + encodeURIComponent(s.name || ""));
+        out.push(lan + "/api/v4/share/" + s.token + "/");
+        if (s.fullurl) out.push(s.fullurl);
+        return out;
     }
 
     // cb(state) of Plex item rk on the disk: "" not there, "ready", "NN %" downloading, "conversion NN %", "error".

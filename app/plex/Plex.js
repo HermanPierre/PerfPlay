@@ -586,6 +586,55 @@ function subtitleCues(item, cb) {
     });
 }
 
+// Embedded track: the server extracts it as an SRT sidecar, as the Plex for LG app asks on direct play. Query of the
+// extraction; a decision with the same query must open the session first (HTTP 400 otherwise, seen on the box).
+function embeddedSubQuery(item, session) {
+    var params = {
+        path: "/library/metadata/" + item.ratingKey, mediaIndex: 0, partIndex: 0, protocol: "http",
+        directPlay: 1, directStream: 1, directStreamAudio: 1, hasMDE: 1, fastSeek: 1, copyts: 1,
+        subtitles: "sidecar", advancedSubtitles: "text", subtitleSize: 100, location: server.relay ? "wan" : "lan",
+        session: session, "X-Plex-Session-Identifier": session, "X-Plex-Client-Profile-Name": "Generic",
+        // Video transcode target only (Generic has none), plus the SRT subtitle target.
+        "X-Plex-Client-Profile-Extra": profileExtra("http").split("+")[0]
+            + "+add-transcode-target(type=subtitleProfile&context=all&protocol=http&container=srt&subtitleCodec=srt)",
+        "X-Plex-Token": server.token
+    }, client = clientParams("Generic");
+    for (var k in client) params[k] = client[k];
+    return qs(params);
+}
+
+// Text subtitles to keep with an offline copy, so they work without the server: the selected one first, then the other
+// sidecar files (small), 8 at most; an embedded track only when selected (the server reads the whole file to extract it).
+// cb([{id, label, chosen, url}]); the url carries the token, like the video's download url.
+function subtitleFiles(item, cb) {
+    var p = firstPart(item), sel = selectedStream(p, 3), out = [], emb = null;
+    if (!server || !server.uri || !p) return cb(out);
+    streamsOf(p, 3).forEach(function (s) {
+        var codec = String(s.codec || "").toLowerCase();
+        if (TEXT_SUBS.indexOf(codec) < 0) return;
+        var e = { id: s.id, label: s.extendedDisplayTitle || s.displayTitle || s.language || ("Piste " + s.id), chosen: s === sel };
+        if (s.key) {
+            e.url = server.uri + s.key + "?" + qs({ encoding: "utf-8", format: codec === "smi" || codec === "sami" ? "srt" : undefined,
+                                                   "X-Plex-Token": server.token });
+            out.push(e);
+        } else if (s === sel) {
+            emb = e;
+        }
+    });
+    out.sort(function (a, b) { return b.chosen - a.chosen; });
+    out = out.slice(0, 8);
+    if (!emb) return cb(out);
+    var eq = embeddedSubQuery(item, uuid());
+    request("GET", server.uri + "/video/:/transcode/universal/decision?" + eq, server.token, BROWSE_MS, function (err) {
+        console.log("Subs: offline copy, embedded track", err || "decision OK");
+        if (!err) {
+            emb.url = server.uri + "/subtitles/:/transcode/universal/start?" + eq;
+            out.unshift(emb);
+        }
+        cb(out);
+    }, "Generic");
+}
+
 function fetchCues(item, cb) {
     var s = textSubtitle(item), tries = [];
     if (!s || !item.ratingKey || !server || !server.uri) return cb("Aucun sous-titre texte sélectionné.");
@@ -595,19 +644,7 @@ function fetchCues(item, cb) {
         var q = qs({ encoding: "utf-8", format: codec === "smi" || codec === "sami" ? "srt" : undefined });
         tries.push(["sidecar", server.uri + s.key + "?" + q, BROWSE_MS], ["sidecar-raw", server.uri + s.key, BROWSE_MS]);
     } else {
-        // Embedded track: the server extracts it as an SRT sidecar, as the Plex for LG app asks on direct play.
-        var params = {
-            path: "/library/metadata/" + item.ratingKey, mediaIndex: 0, partIndex: 0, protocol: "http",
-            directPlay: 1, directStream: 1, directStreamAudio: 1, hasMDE: 1, fastSeek: 1, copyts: 1,
-            subtitles: "sidecar", advancedSubtitles: "text", subtitleSize: 100, location: server.relay ? "wan" : "lan",
-            session: session, "X-Plex-Session-Identifier": session, "X-Plex-Client-Profile-Name": "Generic",
-            // Video transcode target only (Generic has none), plus the SRT subtitle target.
-            "X-Plex-Client-Profile-Extra": profileExtra("http").split("+")[0]
-                + "+add-transcode-target(type=subtitleProfile&context=all&protocol=http&container=srt&subtitleCodec=srt)",
-            "X-Plex-Token": server.token
-        }, client = clientParams("Generic");
-        for (var k in client) params[k] = client[k];
-        var eq = qs(params);
+        var eq = embeddedSubQuery(item, session);
         tries.push(["embedded", server.uri + "/subtitles/:/transcode/universal/start?" + eq, SUBS_MS],
                    ["embedded-universal", server.uri + "/video/:/transcode/universal/subtitles?" + eq, SUBS_MS]);
     }

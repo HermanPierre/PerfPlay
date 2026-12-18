@@ -409,6 +409,20 @@ TestCase {
         verify(x && x.query.subtitles === "sidecar" && x.query.path === "/library/metadata/2201" && x.query.session);
         verify(x.query["X-Plex-Client-Profile-Extra"].indexOf("type=subtitleProfile&context=all&protocol=http&container=srt") > 0);
         verify(logged(function (e) { return e.path === "/video/:/transcode/universal/stop" && e.query.session === x.query.session; }));
+
+        // Kept with an offline copy: the selected embedded track (extraction URL, session opened) and the sidecar file.
+        var box = { done: false };
+        Plex.subtitleFiles(ep, function (list) { box = { done: true, list: list }; });
+        for (var i = 0; i < 400 && !box.done; ++i) wait(25);
+        compare(box.list.length, 2);
+        compare(box.list[0].id, s[2].id);
+        compare(box.list[0].chosen, true);
+        verify(box.list[0].url.indexOf("/subtitles/:/transcode/universal/start?") > 0);
+        compare(http("GET", box.list[0].url).status, 200, "the Freebox can fetch it: the decision opened the session");
+        compare(box.list[1].id, s[3].id);
+        compare(box.list[1].chosen, false);
+        compare(query(box.list[1].url).encoding, "utf-8");
+        compare(http("GET", box.list[1].url).status, 200);
         ok(function (cb) { Plex.selectStreams(part.id, undefined, 0, cb); });
 
         var m = meta("1003"), ms = m.Media[0].Part[0].Stream;   // video, aac, dts, srt, pgs

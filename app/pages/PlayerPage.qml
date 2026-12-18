@@ -53,6 +53,9 @@ FocusScope {
     property string details: ""     // transcode: Plex's decision (Plex.decisionText), "" until it answers
     property var cues: []           // app-drawn text subtitle of the selected track, [] = none (or the server burns it)
     property bool drawSubs: false   // the app draws the selected text subtitle (cues loaded or loading): no burn-in
+    property string localDir: ""    // bare file from Téléchargements: its folder, for the subtitles kept with it (Disk.subs)
+    property var localSubs: []      // bare file: those subtitles, chosen in the menu without the Plex server
+    property string localSubId: ""  // bare file: the one drawn, "" = none
     readonly property bool canEpisodes: !!item && item.type === "episode" && !!item.parentRatingKey
     readonly property int epCur: {
         for (var i = 0; item && i < episodes.length; ++i)
@@ -149,12 +152,23 @@ FocusScope {
     // Cues of the selected text subtitle, loaded while playback runs (drawSubs: no burn-in meanwhile). When they cannot
     // be had, playback switches once to the Plex server, which burns the subtitle in. Stale answers are dropped.
     function loadCues() {
-        var self = page, it = item, st = Plex.textSubtitle(it), sid = st ? st.id : 0;
+        var self = page, it = item, d = DiskRef.get();
+        if (!linked) {   // bare file (Téléchargements, also without Plex): the subtitles kept with it, the chosen one on
+            cues = [];
+            if (d && localDir)
+                d.subs(localDir, function (list) {
+                    if (!self.alive || self.item !== it) return;
+                    self.localSubs = list;
+                    self.pickLocalSub(list.filter(function (x) { return x.chosen; })[0] || null);
+                });
+            return;
+        }
+        var st = Plex.textSubtitle(it), sid = st ? st.id : 0;
         cues = [];
         drawSubs = !!st;
         if (!st)
             return;
-        Plex.subtitleCues(it, function (err, list) {
+        var got = function (err, list) {
             if (!self.alive || self.item !== it || (Plex.textSubtitle(it) || {}).id !== sid)
                 return;
             if (!err && list && list.length) {
@@ -170,7 +184,32 @@ FocusScope {
             self.switching = true;
             self.localUrls = [];
             self.start(self.posMs);
+        };
+        var dir = d && d.available ? Plex.downloadPath(it.ratingKey) : "";
+        if (!dir)
+            return Plex.subtitleCues(it, got);
+        // The file kept with the Freebox copy first: instant, and no extraction by the server (it reads the whole video).
+        d.subs(dir, function (list) {
+            var f = list.filter(function (x) { return x.id == sid; })[0];
+            if (!f || !self.alive) return Plex.subtitleCues(it, got);
+            d.subText(f.path, function (text) {
+                var c = text ? Subs.parse(text) : [];
+                if (!c.length) return Plex.subtitleCues(it, got);
+                console.log("Player: subtitles from the Freebox copy");
+                got(null, c);
+            });
         });
+    }
+
+    // Bare file: draws the kept subtitle e ({id, path}), null = none.
+    function pickLocalSub(e) {
+        var self = page, it = item;
+        localSubId = e ? e.id : "";
+        cues = [];
+        if (e)
+            DiskRef.get().subText(e.path, function (text) {
+                if (self.alive && self.item === it && self.localSubId === e.id) self.cues = text ? Subs.parse(text) : [];
+            });
     }
 
     // The subtitle line at the live position; Text ignores an unchanged text, so no relayout between cues.
@@ -238,7 +277,10 @@ FocusScope {
 
     function buildMenu() {
         var list, cur = 0;
-        if (menuTab === 2) {
+        if (!linked) {
+            list = [{ id: "", label: "Aucun" }].concat(localSubs.map(function (x) { return { id: x.id, label: x.label }; }));
+            cur = localSubId;
+        } else if (menuTab === 2) {
             list = qualities.map(function (q) { return { id: q.id, label: q.label }; });
             cur = maxKbps;
         } else {
@@ -265,9 +307,9 @@ FocusScope {
     }
 
     function openMenu() {
-        if (local && !linked) return;   // tracks and quality are chosen by the Plex server: nothing to switch on a bare file
+        if (local && !linked && !localSubs.length) return;   // audio and quality need the Plex server: a bare file only has its kept subtitles
         epOpen = false;
-        menuTab = 0;
+        menuTab = linked ? 0 : 1;
         buildMenu();
         menuOpen = true;
     }
@@ -276,6 +318,8 @@ FocusScope {
     function applyChoice(i) {
         var e = menuModel[i], tab = menuTab, at = posMs;
         menuOpen = false;
+        if (!linked)
+            return pickLocalSub(e && e.id ? localSubs.filter(function (x) { return x.id === e.id; })[0] || null : null);
         if (tab === 1 && e && e.id === -1)
             return subSearch.open(item);
         if (!e || e.current || !p)
@@ -618,10 +662,8 @@ FocusScope {
         if (menuOpen) {
             if (k === Qt.Key_Back || k === Qt.Key_Escape || k === Qt.Key_Backspace || k === Qt.Key_Menu || k === Qt.Key_Info || k === Qt.Key_T)
                 menuOpen = false;
-            else if (k === Qt.Key_Left)
-                menuTab = (menuTab + 2) % 3;
-            else if (k === Qt.Key_Right)
-                menuTab = (menuTab + 1) % 3;
+            else if ((k === Qt.Key_Left || k === Qt.Key_Right) && linked)   // a bare file has the subtitles tab only
+                menuTab = (menuTab + (k === Qt.Key_Right ? 1 : 2)) % 3;
             else if (k === Qt.Key_Up)
                 menuList.decrementCurrentIndex();
             else if (k === Qt.Key_Down)
@@ -871,9 +913,9 @@ FocusScope {
                 + (player.playbackState === MediaPlayer.PausedState ? "   Pause" : "")
         }
         KeyHint {
-            visible: !page.local || page.linked
+            visible: !page.local || page.linked || page.localSubs.length > 0
             anchors { right: parent.right; top: bar.bottom; rightMargin: 40; topMargin: 16 }
-            keys: [{ key: "green", text: "audio, sous-titres, qualité" }]
+            keys: [{ key: "green", text: page.linked || !page.local ? "audio, sous-titres, qualité" : "sous-titres" }]
         }
         Image {   // Down = episode strip
             visible: page.canEpisodes && !page.epOpen
@@ -1043,12 +1085,13 @@ FocusScope {
             anchors { left: parent.left; top: parent.top; margins: 28 }
             spacing: 28
             Repeater {
-                model: ["Audio", "Sous-titres", "Qualité"]
+                model: page.linked ? ["Audio", "Sous-titres", "Qualité"] : ["Sous-titres"]
                 Text {
+                    property bool on: index === page.menuTab || !page.linked
                     text: modelData
                     font.pixelSize: 26
-                    font.bold: index === page.menuTab
-                    color: index === page.menuTab ? "#E5A00D" : "#B0B0B8"
+                    font.bold: on
+                    color: on ? "#E5A00D" : "#B0B0B8"
                 }
             }
         }
