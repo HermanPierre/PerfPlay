@@ -84,7 +84,7 @@ imageUrl(path, w, h)          // → string, server-resized image URL ("" if no 
 // playback
 selectStreams(partId, audioStreamID, subtitleStreamID, cb)   // subtitleStreamID 0 = none
 canDirectPlay(item, anyNetwork, clientSubs)   // → bool, see Playback rules
-playback(item, opts)          // see Playback rules → {url, protocol, session, offsetMs}
+playback(item, opts)          // see Playback rules → {url, protocol, session, id, offsetMs, details}
 textSubtitle(item)            // → selected subtitle Stream if it is text (srt, ass, ssa, vtt, mov_text, smi...), else null
 subtitleCues(item, cb)        // → Subs.parse() cues [{s, e, t, top}] of that subtitle (docs/plex-api.md §6g)
 // Subs.js: parse(text, codecHint) → cues sorted, never overlapping; at(cues, ms, hint) → {t, top, i} (pass i back)
@@ -133,7 +133,9 @@ LocalStorage — whichever works on the Player; desktop fallback allowed).
   no subtitle stream selected (with `clientSubs`, a text subtitle is allowed); not a relay connection.
 - `playback(item, opts)` opts `{offsetMs, protocol}`; protocol `"direct"` (only if canDirectPlay), `"hls"`
   (start.m3u8) or `"http"` (progressive `start.mkv?protocol=http`), default = direct if possible else hls.
-  Returns `{url, protocol, session, offsetMs}`. Transcodes: `directStream=1`, Generic profile + Profile-Extra
+  Returns `{url, protocol, session, id, offsetMs, details}`: `session` = this transcode (stop, ping,
+  `transcodeConverted` for the grey part of the timeline), `id` = `opts.id` kept across quality changes and seeks so the
+  server lists one stream, `details` = `decisionText()` once the decision answers (then `res.decided()` if set). Transcodes: `directStream=1`, Generic profile + Profile-Extra
   (docs/plex-api.md §6a), new `session` id each call, `subtitles=burn` when a subtitle is selected and not drawn by the app (selection is
   stored server-side by `selectStreams` beforehand), relay → `maxVideoBitrate=2000&location=wan`.
   URLs carry `X-Plex-Token` and the client `X-Plex-*` params as query params (MediaPlayer sends no headers).
