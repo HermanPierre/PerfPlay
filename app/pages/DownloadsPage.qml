@@ -136,19 +136,54 @@ FocusScope {
         highlightResizeDuration: 0
         model: ListModel { id: rows }
         delegate: Rectangle {
+            id: row
             property bool hot: ListView.isCurrentItem && list.activeFocus
-            width: list.width; height: 64; radius: 6
+            // "Show - S01E02 - Title" (title() in Disk.qml): the show on top, the episode under it
+            property var ep: name.match(/^(.*) - (S\d+E\d+) - (.*)$/)
+            property string conv: DiskRef.get() ? DiskRef.get().convMark : ""
+            property string bare: conv && name.slice(-conv.length) === conv ? name.slice(0, -conv.length) : name
+            width: list.width; height: 112; radius: 6
             color: hot ? "#E5A00D" : "transparent"
-            Text {
-                x: 20; width: parent.width - 260; anchors.verticalCenter: parent.verticalCenter
-                text: name; font.pixelSize: 26; elide: Text.ElideRight
-                color: parent.hot ? "#101014" : "white"
+            Rectangle {   // episode still or film poster; the server only sends it if this profile may see the title
+                id: thumb
+                x: 12; width: 160; height: 90; anchors.verticalCenter: parent.verticalCenter
+                color: "#1A1A20"
+                Image {
+                    anchors.fill: parent
+                    fillMode: Image.PreserveAspectFit
+                    source: ratingKey ? Plex.imageUrl("/library/metadata/" + ratingKey + "/thumb", 160, 90) : ""
+                    sourceSize.width: 160
+                    sourceSize.height: 90
+                    asynchronous: true
+                    cache: true
+                    smooth: false
+                }
             }
-            Text {
-                anchors { right: parent.right; rightMargin: 20; verticalCenter: parent.verticalCenter }
-                text: (info === "" ? "Prêt" : info) + (bytes > 0 ? "  ·  " + DiskRef.get().sizeText(bytes) : "")
-                font.pixelSize: 22
-                color: parent.hot ? "#101014" : info === "" ? "#2BA84A" : "#b4b4bc"
+            Column {
+                anchors { left: thumb.right; leftMargin: 20; right: parent.right; rightMargin: 20; verticalCenter: parent.verticalCenter }
+                spacing: 4
+                Text {
+                    width: parent.width
+                    text: row.ep ? row.ep[1] : row.bare
+                    font.pixelSize: 26; font.bold: true; elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    color: row.hot ? "#101014" : "white"
+                }
+                Text {
+                    visible: !!row.ep
+                    width: parent.width
+                    text: row.ep ? row.ep[2] + "  ·  " + row.ep[3].replace(row.conv, "") : ""
+                    font.pixelSize: 22; elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    color: row.hot ? "#101014" : "#d0d0d8"
+                }
+                Text {
+                    width: parent.width
+                    text: (info === "" ? "Prêt" : info) + (bytes > 0 ? "  ·  " + DiskRef.get().sizeText(bytes) : "")
+                          + (row.conv && name.indexOf(row.conv) >= 0 ? "  ·  version Freebox" : "")
+                    font.pixelSize: 20; elide: Text.ElideRight
+                    color: row.hot ? "#101014" : info === "" ? "#2BA84A" : "#b4b4bc"
+                }
             }
         }
     }
