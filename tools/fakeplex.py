@@ -35,6 +35,7 @@ PMS_TOKENS = set(SERVER_TOKENS.values()) | PROFILE_TOKENS
 TOKEN_PROFILE = {USER_TOKEN: "fakeprincipal", **{"fake-token-" + u: u for u in SERVER_TOKENS},
                  **{t: u for u, t in SERVER_TOKENS.items()}}
 ALLOWED = {"fakeenfants": {"1"}}  # like a real PMS, a restricted profile's tokens only reach these sections
+DECIDED = set()  # transcode sessions opened by a decision (subtitle extraction needs one)
 HIDDEN = set()  # ratingKeys removed from the continue hub until played again
 DURATION = 60000  # every item plays the same 60 s test video
 LOCK = threading.RLock()
@@ -627,6 +628,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(os.path.join(CACHE, "transcode.mkv"), "video/x-matroska")
         if p == "/video/:/transcode/universal/decision":
             direct = q.get("directPlay") == "1"
+            with LOCK:
+                DECIDED.add(q.get("session", ""))
             return self.send(200, mc(size=1, generalDecisionCode=1000 if direct else 1001,
                                      generalDecisionText="Direct play OK." if direct else "Direct play not available; Conversion OK.",
                                      directPlayDecisionCode=1000 if direct else 3000, transcodeDecisionCode=1001))
@@ -649,7 +652,9 @@ class Handler(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/library/metadata/(\d+)", q.get("path", ""))
             part = PARTS.get(int(m[1])) if m else None
             s = next((s for s in part["Stream"] if s["streamType"] == 3 and s.get("selected")), None) if part else None
-            if not q.get("session") or not s:
+            with LOCK:
+                known = q.get("session", "") in DECIDED
+            if not q.get("session") or not s or not known:  # like the real PMS: a decision must open the session first
                 return self.send(400, {"error": "Bad Request"})
             vtt = p.startswith("/video/")
             return self.send(200, sub_text(vtt, s["languageCode"]).encode(), "text/vtt" if vtt else "application/x-subrip")

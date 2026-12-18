@@ -47,6 +47,7 @@ FocusScope {
     property var upNext: null       // episode on the card
     property int upCount: 5
     property var cues: []           // app-drawn text subtitle of the selected track, [] = none (or the server burns it)
+    property bool drawSubs: false   // the app draws the selected text subtitle (cues loaded or loading): no burn-in
     readonly property bool canEpisodes: !!item && item.type === "episode" && !!item.parentRatingKey
     readonly property int epCur: {
         for (var i = 0; item && i < episodes.length; ++i)
@@ -95,7 +96,7 @@ FocusScope {
         if (transcode)
             Plex.stopTranscode(p.session);
         // HLS fails on the real box (measured), so transcodes start with progressive http
-        var subs = cues.length > 0;   // the app draws them: no burn, direct play stays possible
+        var subs = drawSubs;   // the app draws them: no burn, direct play stays possible
         var r = local ? { url: localUrls[localAt], protocol: "direct", offsetMs: ms, session: Plex.uuid() }
             : Plex.playback(item, { offsetMs: ms, maxVideoBitrate: maxKbps, clientSubs: subs,
                 protocol: protocol || (!maxKbps && Plex.canDirectPlay(item, false, subs) ? "direct" : "http") });
@@ -112,64 +113,51 @@ FocusScope {
         player.play();
     }
 
-    // Subtitle cues first (app-drawn subtitles keep direct play and the local copy possible), then
-    // plays the offline copy on the Freebox disk when it plays the same as Plex would (original file, no transcode),
-    // else Plex; also Plex when the disk has not answered within 3 s.
+    // Plays at once: the offline copy on the Freebox disk first when it plays like the original (no transcode; a text
+    // subtitle is drawn by the app), else Plex; also Plex when the disk has not answered within 3 s.
+    // The subtitle cues load meanwhile (loadCues), so nothing waits for the server to extract them.
     function begin(ms) {
-        var self = page, it = item;
-        loadCues(function () {
-            var d = DiskRef.get();
-            if (self.local || !d || !Plex.downloadPath(it.ratingKey) || self.maxKbps || !Plex.canDirectPlay(it, true, self.cues.length > 0))
-                return self.start(ms);
-            var go = function (u) {
-                localWait.cb = null;
-                localWait.stop();
-                if (!self.alive || self.item !== it || self.p) return;
-                self.localUrls = u;
-                self.localAt = 0;
-                self.start(ms);
-            };
-            localWait.cb = go;
-            localWait.restart();
-            d.localFor(it.ratingKey, function (u) { if (localWait.cb === go) go(u); });
-        });
+        var self = page, it = item, d = DiskRef.get();
+        loadCues();
+        if (local || !d || !Plex.downloadPath(it.ratingKey) || !Plex.canDirectPlay(it, true, drawSubs))
+            return start(ms);
+        var go = function (u) {
+            localWait.cb = null;
+            localWait.stop();
+            if (!self.alive || self.item !== it || self.p) return;
+            self.localUrls = Plex.canDirectPlay(it, true, self.drawSubs) ? u : [];   // the subtitle may have failed meanwhile
+            self.localAt = 0;
+            self.start(ms);
+        };
+        localWait.cb = go;
+        localWait.restart();
+        d.localFor(it.ratingKey, function (u) { if (localWait.cb === go) go(u); });
     }
 
-    // cues of the selected subtitle when the app can draw it, else []; cb() after the answer, at most 4 s later
-    // (then without app subtitles: the server burns them). Late answers and answers for another episode are dropped.
-    function loadCues(cb) {
-        var self = page, it = item, done = function (list) {
-            if (cueWait.cb !== done) return;
-            cueWait.cb = null;
-            cueWait.stop();
-            if (!self.alive || self.item !== it) return;
-            self.cues = list;
-            if (list.length) console.log("Player: app subtitles", list.length, "cues");   // "local candidate" follows when local
-            cb();
-        };
+    // Cues of the selected text subtitle, loaded while playback runs (drawSubs: no burn-in meanwhile). When they cannot
+    // be had, playback switches once to the Plex server, which burns the subtitle in. Stale answers are dropped.
+    function loadCues() {
+        var self = page, it = item, st = Plex.textSubtitle(it), sid = st ? st.id : 0;
         cues = [];
-        cueWait.cb = null;
-        if (!Plex.textSubtitle(item))
-            return cb();
-        cueWait.cb = done;
-        cueWait.restart();
-        var sid = Plex.textSubtitle(item).id;
-        Plex.subtitleCues(item, function (err, list) {
-            if (err) console.log("subtitleCues:", err);
-            var late = cueWait.cb !== done && !err && list && list.length && self.alive && self.item === it
-                && !self.cues.length && self.p && (Plex.textSubtitle(it) || {}).id === sid;
-            if (late) {   // started on the server path meanwhile: switch once to direct/local play, the cues are cached now
-                console.log("Player: late app subtitles, switching");
-                var at = self.posMs;
-                self.switchText = "Changement de mode de lecture…";
-                self.switching = true;
-                self.endSession();
-                player.stop();
-                errorTimer.stop();
-                self.failed = false;
-                return self.begin(at);
+        drawSubs = !!st;
+        if (!st)
+            return;
+        Plex.subtitleCues(it, function (err, list) {
+            if (!self.alive || self.item !== it || (Plex.textSubtitle(it) || {}).id !== sid)
+                return;
+            if (!err && list && list.length) {
+                console.log("Player: app subtitles", list.length, "cues");
+                self.cues = list;
+                return;
             }
-            done(!err && list ? list : []);
+            console.log("subtitleCues:", err);
+            self.drawSubs = false;
+            if (!self.p)
+                return;   // begin() still waits for the disk and sees drawSubs
+            self.switchText = "Changement de mode de lecture…";
+            self.switching = true;
+            self.localUrls = [];
+            self.start(self.posMs);
         });
     }
 
@@ -284,7 +272,7 @@ FocusScope {
             return start(at);
         }
         var type = tab === 0 ? 2 : 3, pt = part();
-        var burnt = type === 3 && !local && !cues.length && menuModel.some(function (m) { return m.current && m.id; });
+        var burnt = type === 3 && transcode && !drawSubs && menuModel.some(function (m) { return m.current && m.id; });
         Plex.selectStreams(pt.id, type === 2 ? e.id : undefined, type === 3 ? e.id : undefined, function (err) {
             if (!alive)
                 return;
@@ -307,17 +295,22 @@ FocusScope {
     }
 
     // Subtitle stream id just selected on the server (menu or online search); burnt = the current stream has one burnt in.
+    // Burn-in on or off restarts through begin(): back on the Freebox copy (or direct play) once the app draws it.
     function subtitleChanged(id, burnt, at) {
         Plex.rememberTracks(item);
         rev++;
-        loadCues(function () {
-            var burn = id && !cues.length;   // a subtitle the app cannot draw: the Plex server burns it in
-            if (burn)
-                localUrls = [];
-            if (burn || burnt)
-                return start(at);
-            switching = false;   // same stream (nothing burnt in before or after): only the drawn lines change
-        });
+        var burn = !!id && !Plex.textSubtitle(item);   // an image subtitle: the Plex server burns it in
+        if (!burn && !burnt) {
+            loadCues();   // same stream mode: only the drawn lines change
+            switching = false;
+            return;
+        }
+        endSession();
+        player.stop();
+        errorTimer.stop();
+        if (burn)
+            localUrls = [];
+        begin(at);
     }
 
     function retry() {
@@ -707,7 +700,6 @@ FocusScope {
     }
 
     Timer { id: localWait; interval: 3000; property var cb: null; onTriggered: if (cb) cb([]) }   // begin(): disk too slow
-    Timer { id: cueWait; interval: 4000; property var cb: null; onTriggered: if (cb) cb([]) }   // loadCues(): server too slow
     Timer {   // app subtitles: a few cheap lookups per second while playing, nothing per frame
         interval: 150
         repeat: true
@@ -1040,7 +1032,7 @@ FocusScope {
         onDone: {
             var found = item, cur = page.part();   // signal argument "item" = reloaded metadata
             var np = (((found.Media || [])[0] || {}).Part || [])[0] || {};
-            var burnt = !page.local && !page.cues.length
+            var burnt = page.transcode && !page.drawSubs
                 && (cur.Stream || []).some(function (s) { return s.streamType == 3 && s.selected; });
             cur.Stream = np.Stream || cur.Stream;
             var sel = (cur.Stream || []).filter(function (s) { return s.streamType == 3 && s.selected; })[0];

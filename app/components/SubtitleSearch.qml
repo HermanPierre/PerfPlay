@@ -42,6 +42,7 @@ Item {
         debounce.stop();
         poll.stop();
         visible = false;
+        focus = false;   // else a FocusScope page hands its active focus straight back here and this hidden overlay eats every key
         if (prev) prev.forceActiveFocus();
         else if (parent) parent.forceActiveFocus();
         prev = null;

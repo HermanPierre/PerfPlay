@@ -563,11 +563,14 @@ function fetchCues(item, cb) {
         var t = tries.shift();
         if (!t) return done(lastErr || "Sous-titres illisibles.");
         request("GET", t[1], server.token, t[2], function (err, body, status) {
-            var cues = err ? [] : Subs.parse(body, codec);
-            console.log("Subs:", codec, t[0], "HTTP", status === undefined ? "timeout" : status, "->", cues.length, "cues");
-            if (cues.length) done(null, cues); else next(err);
+            var cues = err || t[0] === "decision" ? [] : Subs.parse(body, codec);
+            console.log("Subs:", codec, t[0], "HTTP", status === undefined ? "timeout" : status, "->", cues.length, "cues,",
+                        String(body || "").length, "bytes");
+            if (cues.length) done(null, cues); else next(t[0] === "decision" ? null : err);
         }, session ? "Generic" : undefined, true);
     }
+    // The server only extracts a track for a session it knows (HTTP 400 otherwise, seen on the box): a decision opens it.
+    if (session) tries.unshift(["decision", server.uri + "/video/:/transcode/universal/decision?" + eq, BROWSE_MS]);
     next(null);
 }
 
